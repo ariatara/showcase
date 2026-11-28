@@ -17,10 +17,12 @@ import { EVENT_TEMPLATE_IDS } from "../Utilities/EventTemplates.js";
 // Explicitly opt in: tests create/drop only their own uniquely named databases.
 const enabled = process.env.EVENT_TEST_MYSQL === "1";
 const bootstrap = await readFile(new URL("../../datastore/Schema/BackendSchema.mysql.sql", import.meta.url), "utf8");
+const legacyBootstrap = await readFile(new URL("./Fixtures/BackendBeforeCommerce.mysql.sql", import.meta.url), "utf8");
 const migration = await readFile(new URL("../../datastore/Migrations/001_events_partial_save.mysql.sql", import.meta.url), "utf8");
 const oldEvents = await readFile(new URL("./Fixtures/EventsBeforePartialSave.mysql.sql", import.meta.url), "utf8");
 const templateMigration = await readFile(new URL("../../datastore/Migrations/002_event_templates.mysql.sql", import.meta.url), "utf8");
 const commerceMigration = await readFile(new URL("../../datastore/Migrations/003_event_commerce.mysql.sql", import.meta.url), "utf8");
+const nonMemberMigration = await readFile(new URL("../../datastore/Migrations/004_non_member_product_editing.mysql.sql", import.meta.url), "utf8");
 
 async function runScript(db, script, database) {
   const scoped = script.replaceAll("showcase.", `\`${database}\`.`)
@@ -63,7 +65,7 @@ for (const upgrade of [false, true]) {
       if (upgrade) {
         await runScript(db, oldEvents, database);
       }
-      await runScript(db, bootstrap, database);
+      await runScript(db, upgrade ? legacyBootstrap : bootstrap, database);
       if (upgrade) {
         await assert.rejects(db.query("INSERT INTO events (url, page_title) VALUES ('old_draft', 'Old draft')"));
         await db.query(`INSERT INTO events (url, page_title, event_title, start_date, start_time,
@@ -83,8 +85,9 @@ for (const upgrade of [false, true]) {
       if (upgrade) {
         await assert.rejects(db.query("SELECT view_template FROM events LIMIT 1"), { code: "ER_BAD_FIELD_ERROR" });
         await runScript(db, templateMigration, database);
+        await runScript(db, commerceMigration, database);
+        await runScript(db, nonMemberMigration, database);
       }
-      await runScript(db, commerceMigration, database);
       const app = Express();
       app.use(Express.json());
       app.use(CookieParser());
