@@ -23,8 +23,10 @@ async function productsFixture(page) {
     const saved = products.map((product, index) => ({ ...product,
       productId: product.productId ?? 101 + index, version: (product.version ?? 0) + 1 }));
     state.products = saved.map((product) => ({ id: product.productId, version: product.version,
-      name: product.productName, type: product.productType, target: product.productTarget,
-      price: product.productPrice, inventory: product.productInventory, event_date: product.eventDate }));
+      name: product.productName || null, type: product.productType || null, target: product.productTarget || null,
+      image_name: product.productImage,
+      price: product.productPrice === "" ? null : product.productPrice, inventory: product.productInventory === "" ? null : product.productInventory,
+      event_date: product.eventDate || null }));
     return route.fulfill({ json: { Status: true, Result: {
       products: saved, version: 2,
     } } });
@@ -85,6 +87,34 @@ for (const width of [390, 1440]) test(`Event Products lower borders remain above
   }
 });
 
+for (const audience of ["Member", "Non-Member"]) test(`${audience} Product Image is horizontally aligned with Product Type`, async ({ page }) => {
+  const state = await productsFixture(page);
+  const product = { ...state.products[0], image_name: "productImage_123_admission.png" };
+  state.products = [product];
+  state.event.nonMemberProducts = [{ ...product, id: 201 }];
+  await page.goto("/adminDashboard/editEvent/gallery_event");
+  await page.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
+  const type = panel.getByLabel("Product Type", { exact: true });
+  const image = panel.getByRole("img", { name: "Product image 1", exact: true });
+  await expect(image).toBeVisible();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 950 });
+    await panel.screenshot({ path: test.info().outputPath(`product-image-alignment-${width}.png`) });
+    const typeBox = await type.boundingBox(), imageBox = await image.boundingBox();
+    expect(imageBox.y + imageBox.height / 2).toBeCloseTo(typeBox.y + typeBox.height / 2, 1);
+  }
+  await panel.getByRole("button", { name: "Delete product image 1", exact: true }).click();
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 950 });
+    await panel.screenshot({ path: test.info().outputPath(`product-upload-alignment-${width}.png`) });
+    const typeBox = await type.boundingBox();
+    const inputBox = await panel.getByLabel("Product Image", { exact: true }).boundingBox();
+    expect(inputBox.y + inputBox.height / 2).toBeCloseTo(typeBox.y + typeBox.height / 2, 1);
+  }
+  expect(state.writes).toHaveLength(0);
+});
+
 for (const editor of ["editEvent/gallery_event", "addEvent"]) test(`${editor} product dropdown heights match Product Name`, async ({ page }) => {
   await productsFixture(page);
   await page.goto(`/adminDashboard/${editor}`);
@@ -130,7 +160,7 @@ for (const withImage of [false, true]) test(`the plus button adds a member produ
     await dismissPopup(page, "Products were not saved");
     expect(state.writes).toHaveLength(0);
     await panel.getByRole("button", { name: "Upload", exact: true }).click();
-    await expect(panel.getByText("Product Image:admission.png", { exact: false })).toBeVisible();
+    await expect(panel.getByRole("img", { name: "Product image 1", exact: true })).toBeVisible();
   }
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/\/adminDashboard\/events$/);
@@ -239,7 +269,7 @@ test("non-member products add, upload, save and reopen independently from member
   await panel.getByLabel("Event Date", { exact: true }).fill("2026-12-01");
   await panel.getByLabel("Product Image", { exact: true }).setInputFiles(selectedImage("admission.png"));
   await panel.getByRole("button", { name: "Upload", exact: true }).click();
-  await expect(panel.getByText("Product Image:admission.png", { exact: false })).toBeVisible();
+  await expect(panel.getByRole("img", { name: "Product image 1", exact: true })).toBeVisible();
   await page.getByRole("tab", { name: "Member Products", exact: true }).click();
   await expect(member.getByPlaceholder("Enter Name")).toHaveValue("Member admission");
   await page.getByRole("button", { name: "Save", exact: true }).click();
@@ -292,7 +322,7 @@ test("a non-member product without an image retains its saved identity when memb
   await page.goto("/adminDashboard/editEvent/gallery_event");
   const member = page.getByRole("tabpanel", { name: "Member Products", exact: true });
   await expect(member.getByPlaceholder("Enter Name")).toHaveValue("Admission");
-  await member.getByLabel("Product Price", { exact: true }).fill("");
+  await member.getByLabel("Product Price", { exact: true }).fill("invalid");
   await page.getByRole("tab", { name: "Non-Member Products", exact: true }).click();
   const panel = page.getByRole("tabpanel", { name: "Non-Member Products", exact: true });
   await panel.getByRole("button", { name: "Add non-member product" }).click();
@@ -302,6 +332,7 @@ test("a non-member product without an image retains its saved identity when memb
   await panel.getByLabel("Product Inventory", { exact: true }).fill("10");
   await panel.getByLabel("Event Date", { exact: true }).fill("2026-12-01");
   await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("Product 1: Product Price must be zero or more");
   await dismissPopup(page, "Products were not saved");
   expect(state.event.nonMemberProducts).toHaveLength(1);
   const id = state.event.nonMemberProducts[0].id;
@@ -313,4 +344,179 @@ test("a non-member product without an image retains its saved identity when memb
   expect(state.event.nonMemberProducts).toHaveLength(1);
   expect(state.event.nonMemberProducts[0].id).toBe(id);
   expect(state.event.nonMemberWrites[1]).toMatchObject({ version: 2, products: [{ productId: id, version: 1 }] });
+});
+
+test("partial Save reloads every member and non-member row, blank fields and uploaded image", async ({ page }) => {
+  const state = await productsFixture(page);
+  state.products = [];
+  await page.goto("/adminDashboard/editEvent/gallery_event");
+  for (const audience of ["Member", "Non-Member"]) {
+    await page.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
+    await panel.getByRole("button", { name: `Add ${audience.toLowerCase()} product`, exact: true }).click();
+    await panel.getByLabel("Product Name", { exact: true }).fill(`${audience} draft`);
+    await panel.getByLabel("Product Image", { exact: true }).setInputFiles(selectedImage("admission.png"));
+    await panel.getByRole("button", { name: "Upload", exact: true }).click();
+    await expect(panel.getByRole("img", { name: "Product image 1", exact: true })).toBeVisible();
+    await panel.getByRole("button", { name: `Add ${audience.toLowerCase()} product`, exact: true }).click();
+  }
+  expect(state.writes).toHaveLength(0);
+  expect(state.event.nonMemberWrites).toHaveLength(0);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/adminDashboard\/events$/);
+  const identities = [state.products, state.event.nonMemberProducts].map((rows) => rows.map((row) => row.id));
+  for (let reload = 0; reload < 2; reload++) {
+    await page.goto("/adminDashboard/editEvent/gallery_event");
+    for (const audience of ["Member", "Non-Member"]) {
+      await page.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+      const panel = page.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
+      await expect(panel.getByLabel("Product Name", { exact: true })).toHaveCount(2);
+      await expect(panel.getByLabel("Product Name", { exact: true }).nth(0)).toHaveValue(`${audience} draft`);
+      await expect(panel.getByLabel("Product Name", { exact: true }).nth(1)).toHaveValue("");
+      for (const label of ["Product Type", "Product Price", "Product Inventory", "Event Date"]) {
+        for (const field of await panel.getByLabel(label, { exact: true }).all()) await expect(field).toHaveValue("");
+      }
+      const image = panel.getByRole("img", { name: "Product image 1", exact: true });
+      await expect(image).toBeVisible();
+      await expect(image).toHaveAttribute("src", /\/Uploads\/productImage_123_admission\.png$/);
+      await expect.poll(() => image.evaluate((element) => element.complete && element.naturalWidth > 0)).toBe(true);
+      await expect(panel.getByRole("img", { name: "Product image 2", exact: true })).toHaveCount(0);
+    }
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page).toHaveURL(/\/adminDashboard\/events$/);
+    expect([state.products, state.event.nonMemberProducts].map((rows) => rows.map((row) => row.id))).toEqual(identities);
+  }
+});
+
+for (const audience of ["Member", "Non-Member"]) test(`${audience} image deletion persists and each product has only one image slot`, async ({ page }) => {
+  const state = await productsFixture(page);
+  const initial = { id: 101, version: 1, name: "Admission", type: "Ticket", target: "Adult", price: "10.25",
+    inventory: 5, event_date: "2026-04-01", image_name: "productImage_123_Member Entry.png" };
+  const other = { ...initial, id: 102, name: "Second item", image_name: "productImage_456_other.png" };
+  if (audience === "Member") state.products = [initial, other];
+  else state.event.nonMemberProducts = [initial, other];
+  const open = async () => {
+    await page.goto("/adminDashboard/editEvent/gallery_event");
+    await page.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+  };
+  await open();
+  const panel = page.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
+  const rows = panel.locator(".member-product-row");
+  const first = rows.nth(0), second = rows.nth(1);
+  await expect(first.getByRole("img", { name: "Product image 1", exact: true })).toBeVisible();
+  await expect(first.getByText("Product Image:", { exact: true })).toBeVisible();
+  await expect(first.getByText(/Member Entry/)).toHaveCount(0);
+  await expect(first.getByRole("button", { name: "Upload", exact: true })).toBeHidden();
+  await expect(first.locator('input[type="file"]')).toBeHidden();
+  const removeImage = first.getByRole("button", { name: "Delete product image 1", exact: true });
+  await expect(removeImage.locator(".bi-trash")).toBeVisible();
+  await expect(removeImage).toHaveCSS("background-color", "rgb(255, 0, 0)");
+  await removeImage.click();
+  await expect(first.getByRole("img")).toHaveCount(0);
+  await expect(first.getByRole("button", { name: "Upload", exact: true })).toBeEnabled();
+  await expect(second.getByRole("img", { name: "Product image 2", exact: true })).toBeVisible();
+  await expect(rows).toHaveCount(2);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/adminDashboard\/events$/);
+  const savedRows = () => audience === "Member" ? state.products : state.event.nonMemberProducts;
+  expect(savedRows()[0].image_name).toBe("");
+  expect(savedRows()[1].image_name).toBe(other.image_name);
+  await open();
+  await expect(first.getByRole("img")).toHaveCount(0);
+  const input = first.getByLabel("Product Image", { exact: true });
+  await expect(input).toBeEnabled();
+  expect(await input.evaluate((element) => element.multiple)).toBe(false);
+  await input.setInputFiles(selectedImage("admission.png"));
+  await first.getByRole("button", { name: "Upload", exact: true }).click();
+  await expect(first.getByRole("img", { name: "Product image 1", exact: true })).toHaveAttribute("src", /productImage_123_admission\.png$/);
+  await expect(first.getByRole("button", { name: "Upload", exact: true })).toBeHidden();
+  await first.getByRole("button", { name: "Delete product image 1", exact: true }).click();
+  await expect(input).toBeEnabled();
+  expect(await input.evaluate((element) => element.files.length)).toBe(0);
+  await input.setInputFiles(selectedImage("admission.png"));
+  await first.getByRole("button", { name: "Upload", exact: true }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/adminDashboard\/events$/);
+  await open();
+  await expect(first.getByRole("img", { name: "Product image 1", exact: true })).toHaveAttribute("src", /productImage_123_admission\.png$/);
+  await expect(second.getByRole("img", { name: "Product image 2", exact: true })).toHaveAttribute("src", /productImage_456_other\.png$/);
+  expect(savedRows()[0].id).toBe(initial.id);
+});
+
+test("free member and non-member products save and reload with zero prices, images and None targets", async ({ page }) => {
+  const state = await productsFixture(page);
+  state.products = [];
+  await page.goto("/adminDashboard/editEvent/gallery_event");
+  for (const audience of ["Member", "Non-Member"]) {
+    await page.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
+    await panel.getByRole("button", { name: `Add ${audience.toLowerCase()} product`, exact: true }).click();
+    await panel.getByLabel("Product Name", { exact: true }).fill("Free admission");
+    await panel.getByLabel("Product Price", { exact: true }).fill("0");
+    await panel.getByLabel("Product Image", { exact: true }).setInputFiles(selectedImage("free.png"));
+    await panel.getByRole("button", { name: "Upload", exact: true }).click();
+    await expect(panel.getByRole("img", { name: "Product image 1", exact: true })).toBeVisible();
+  }
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/adminDashboard\/events$/);
+  expect(state.writes[0][0].productPrice).toBe("0");
+  expect(state.event.nonMemberWrites[0].products[0].productPrice).toBe("0");
+  await page.goto("/adminDashboard/editEvent/gallery_event");
+  for (const audience of ["Member", "Non-Member"]) {
+    await page.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+    const panel = page.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
+    await expect(panel.getByLabel("Product Price", { exact: true })).toHaveValue("0");
+    await expect(panel.getByRole("img", { name: "Product image 1", exact: true })).toBeVisible();
+    if (audience === "Member") await expect(panel.getByLabel("Product Target", { exact: true })).toHaveValue("");
+  }
+});
+
+for (const audience of ["Member", "Non-Member"]) test(`${audience} Save accepts a cleared image picker and reloads the partial product`, async ({ page }) => {
+  const state = await productsFixture(page);
+  state.products = [];
+  await page.goto("/adminDashboard/editEvent/gallery_event");
+  await page.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+  const panel = page.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
+  await panel.getByRole("button", { name: `Add ${audience.toLowerCase()} product`, exact: true }).click();
+  await panel.getByLabel("Product Name", { exact: true }).fill("Partial admission");
+  const input = panel.getByLabel("Product Image", { exact: true });
+  await input.setInputFiles(selectedImage("not-uploaded.png"));
+  await input.setInputFiles([]);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/adminDashboard\/events$/);
+  const rows = audience === "Member" ? state.products : state.event.nonMemberProducts;
+  expect(rows).toHaveLength(1);
+  expect(rows[0].image_name).toBe("");
+  await page.goto("/adminDashboard/editEvent/gallery_event");
+  await page.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+  await expect(panel.getByLabel("Product Name", { exact: true })).toHaveValue("Partial admission");
+  await expect(panel.getByRole("img")).toHaveCount(0);
+  if (audience === "Member") await expect(panel.getByLabel("Product Target", { exact: true })).toHaveValue("");
+});
+
+for (const editor of ["addEvent", "editEvent/gallery_event"]) test(`${editor} defaults new Product Targets to built-in None without changing saved targets`, async ({ page }) => {
+  const state = await productsFixture(page);
+  await page.goto(`/adminDashboard/${editor}`);
+  if (editor === "addEvent") {
+    await page.locator("button").filter({ has: page.locator(".bi-plus-lg") }).click();
+  } else {
+    await expect(page.getByLabel("Product Target", { exact: true })).toHaveValue("Adult");
+    await page.getByRole("button", { name: "Add member product", exact: true }).click();
+  }
+  const target = page.getByLabel("Product Target", { exact: true }).last();
+  await expect(target).toHaveValue("");
+  await expect(target.locator("option:checked")).toHaveText("None");
+  await expect(target.getByRole("option", { name: "None", exact: true })).toBeEnabled();
+  await target.selectOption("Adult");
+  await target.selectOption({ label: "None" });
+  await expect(target).toHaveValue("");
+  if (editor !== "addEvent") {
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(page).toHaveURL(/\/adminDashboard\/events$/);
+    expect(state.writes[0][0].productTarget).toBe("Adult");
+    expect(state.writes[0][1].productTarget).toBe("");
+    await page.goto(`/adminDashboard/${editor}`);
+    await expect(page.getByLabel("Product Target", { exact: true }).first()).toHaveValue("Adult");
+    await expect(target.locator("option:checked")).toHaveText("None");
+  }
 });

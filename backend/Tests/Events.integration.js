@@ -23,6 +23,8 @@ const oldEvents = await readFile(new URL("./Fixtures/EventsBeforePartialSave.mys
 const templateMigration = await readFile(new URL("../../datastore/Migrations/002_event_templates.mysql.sql", import.meta.url), "utf8");
 const commerceMigration = await readFile(new URL("../../datastore/Migrations/003_event_commerce.mysql.sql", import.meta.url), "utf8");
 const nonMemberMigration = await readFile(new URL("../../datastore/Migrations/004_non_member_product_editing.mysql.sql", import.meta.url), "utf8");
+const partialProductMigration = await readFile(new URL("../../datastore/Migrations/005_partial_product_save.mysql.sql", import.meta.url), "utf8");
+const freeProductMigration = await readFile(new URL("../../datastore/Migrations/006_free_product_prices.mysql.sql", import.meta.url), "utf8");
 
 async function runScript(db, script, database) {
   const scoped = script.replaceAll("showcase.", `\`${database}\`.`)
@@ -87,6 +89,8 @@ for (const upgrade of [false, true]) {
         await runScript(db, templateMigration, database);
         await runScript(db, commerceMigration, database);
         await runScript(db, nonMemberMigration, database);
+        await runScript(db, partialProductMigration, database);
+        await runScript(db, freeProductMigration, database);
       }
       const app = Express();
       app.use(Express.json());

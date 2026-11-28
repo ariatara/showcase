@@ -62,18 +62,48 @@ export function eventFromRow(row) {
   return details;
 }
 
-export function completeProducts(products, { requiresTarget = true } = {}) {
-  return Array.isArray(products) && products.every((product) => {
-    if (!product || !["productName", "productType", ...(requiresTarget ? ["productTarget"] : []), "eventDate"].every(
-      (key) => typeof product[key] === "string" && product[key].trim()
-    )) return false;
-    const date = new Date(`${product.eventDate}T00:00:00Z`);
-    return /^\d{1,10}(\.\d{1,2})?$/.test(String(product.productPrice)) && Number(product.productPrice) > 0 &&
-      String(product.productInventory).trim() !== "" &&
-      Number.isInteger(Number(product.productInventory)) && Number(product.productInventory) >= 0 &&
-      (product.productId == null || (Number.isSafeInteger(product.productId) && product.productId > 0 &&
-        Number.isSafeInteger(product.version) && product.version > 0)) &&
-      !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === product.eventDate &&
-      (product.productImage == null || typeof product.productImage === "string");
+export function productValidationErrors(products, { requiresTarget = true, allowPartial = false } = {}) {
+  if (!Array.isArray(products)) return ["Products have not loaded. Wait for loading to finish, or reload the event if loading failed."];
+  const errors = [];
+  const missing = (value) => value == null || (typeof value === "string" && !value.trim());
+  products.forEach((product, index) => {
+    const report = (message) => errors.push(`Product ${index + 1}: ${message}`);
+    if (!product || typeof product !== "object" || Array.isArray(product)) {
+      report("Product details are invalid. Reload the event before saving.");
+      return;
+    }
+    const textFields = { productName: "Product Name", productType: "Product Type",
+      ...(requiresTarget ? { productTarget: "Product Target" } : {}) };
+    for (const [key, label] of Object.entries(textFields)) {
+      if (!(allowPartial && missing(product[key])) && (typeof product[key] !== "string" || !product[key].trim())) {
+        report(`${label} must be completed.`);
+      }
+    }
+    if (!(allowPartial && missing(product.productPrice)) &&
+        (!/^\d{1,10}(\.\d{1,2})?$/.test(String(product.productPrice)) || Number(product.productPrice) < 0)) {
+      report(`Product Price must be zero or more with at most two decimal places.${allowPartial ? " Leave it blank to save an unfinished row." : ""}`);
+    }
+    if (!(allowPartial && missing(product.productInventory)) && (missing(product.productInventory) ||
+        !Number.isInteger(Number(product.productInventory)) || Number(product.productInventory) < 0)) {
+      report("Product Inventory must be a whole number of zero or more.");
+    }
+    if (product.productId != null && (!Number.isSafeInteger(product.productId) || product.productId <= 0 ||
+        !Number.isSafeInteger(product.version) || product.version <= 0)) {
+      report("The saved product ID or version is invalid. Reload the event before saving.");
+    }
+    if (!(allowPartial && missing(product.eventDate))) {
+      const date = typeof product.eventDate === "string" ? new Date(`${product.eventDate}T00:00:00Z`) : new Date(NaN);
+      if (Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== product.eventDate) {
+        report("Event Date must be a valid calendar date.");
+      }
+    }
+    if (product.productImage != null && typeof product.productImage !== "string") {
+      report("Product Image must be uploaded; upload the selected image or clear the file selection before saving.");
+    }
   });
+  return errors;
+}
+
+export function completeProducts(products, options) {
+  return productValidationErrors(products, options).length === 0;
 }

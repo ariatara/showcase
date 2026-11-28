@@ -1,8 +1,8 @@
 import { validateMemberProducts, validateNonMemberProducts } from "./MemberProductValidation.js";
 import { CommerceError } from "./CommerceMoney.js";
 
-async function replaceProducts(connection, eventURL, products, expectedVersion, member) {
-  products = member ? validateMemberProducts(products) : validateNonMemberProducts(products);
+async function replaceProducts(connection, eventURL, products, expectedVersion, member, options) {
+  products = member ? validateMemberProducts(products, options) : validateNonMemberProducts(products, options);
   const table = member ? "member_products" : "non_member_products";
   const versionColumn = member ? "products_version" : "non_member_products_version";
   if (typeof eventURL !== "string" || !eventURL.trim()) {
@@ -51,8 +51,8 @@ async function replaceProducts(connection, eventURL, products, expectedVersion, 
   }
 }
 
-export const replaceMemberProducts = (connection, eventURL, products, expectedVersion) =>
-  replaceProducts(connection, eventURL, products, expectedVersion, true);
+export const replaceMemberProducts = (connection, eventURL, products, expectedVersion, options) =>
+  replaceProducts(connection, eventURL, products, expectedVersion, true, options);
 
-export const replaceNonMemberProducts = (connection, eventURL, products, expectedVersion) =>
-  replaceProducts(connection, eventURL, products, expectedVersion, false);
+export const replaceNonMemberProducts = (connection, eventURL, products, expectedVersion, options) =>
+  replaceProducts(connection, eventURL, products, expectedVersion, false, options);

@@ -9,8 +9,9 @@ import { UploadFileByFieldName } from "../../Utilities/Uploads";
 import PropTypes from "prop-types";
 import { ServerLocation } from "../../Utilities/Locations";
 import eventStyle from "../../../css/CreateEvent.module.css";
-import { OriginalFilesInList } from "../../Utilities/Formats";
 import { usePopup } from "../../Utilities/usePopup";
+import { eventImageUrl } from "../../Utilities/EventImages";
+import EventImagePreview from "./EventImagePreview";
 
 const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, productReceipt,
   audience = "member", onVersionLoaded, onBusyChange, productTypes, productTargets = [] }) => {
@@ -50,22 +51,22 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
   const productSchema = Yup.object().shape({
     products: Yup.array().of(
       Yup.object().shape({
-        productName: Yup.string().required("Name is required"),
-        productType: Yup.string().required("Type is required"),
+        productName: Yup.string().nullable().max(512),
+        productType: Yup.string().nullable().max(256),
         productImage: Yup.string(),
-        ...(member ? { productTarget: Yup.string().required("Target is required") } : {}),
+        ...(member ? { productTarget: Yup.string().nullable().max(128) } : {}),
         productPrice: Yup.number()
+          .transform((value, original) => original == null || original === "" ? undefined : value)
           .typeError("Price must be a number")
-          .positive("Price must be a positive number")
-          .required("Price is required"),
+          .min(0, "Price cannot be negative"),
         productInventory: Yup.number()
+          .transform((value, original) => original == null || original === "" ? undefined : value)
           .typeError("Inventory must be a number")
           .min(0, "Inventory cannot be negative")
-          .required("Inventory is required")
           .integer("Inventory must be an integer"),
         eventDate: Yup.date()
-          .typeError("Event date must be valid")
-          .required("Event date is required"),
+          .transform((value, original) => original == null || original === "" ? undefined : value)
+          .typeError("Event date must be valid"),
       })
     ),
   });
@@ -88,7 +89,6 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
   const { fields, append, remove } = useFieldArray({
     name: "products",
     control,
-    rules: { required: "Add at least one product" },
   });
 
   const onSubmit = (formValues) => {
@@ -114,8 +114,8 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
             productType: item.type || "",
             productImage: item.image_name || "",
             ...(member ? { productTarget: item.target || "" } : {}),
-            productPrice: item.price || 0,
-            productInventory: item.inventory || 0,
+            productPrice: item.price ?? "",
+            productInventory: item.inventory ?? "",
             eventURL: item.event_url || eventURL,
             eventDate: item.event_date ? item.event_date.substring(0, 10) : "",
           }));
@@ -156,9 +156,11 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
     >
       {fields.map((item, index) => {
         const rowId = `${formId}-${item.id}`;
+        const savedImage = watch(`products.${index}.productImage`);
+        const hasSavedImage = typeof savedImage === "string" && savedImage.length > 0;
         return (
           <div key={item.id} className="member-product-row">
-            <div className="row gy-2 gx-2 m-0">
+            <div className="row gy-2 gx-2 m-0 product-fields">
             <div className="col-4">
               <div className={eventStyle.imageNames}>Product Name:</div>
               <label
@@ -172,9 +174,7 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
                 className="form-control form-control-sm"
                 id={`${rowId}-name`}
                 placeholder="Enter Name"
-                {...register(`products.${index}.productName`, {
-                  required: true,
-                })}
+                {...register(`products.${index}.productName`)}
               ></input>
               <p>{errors.products?.[index]?.productName?.message}</p>
             </div>
@@ -192,11 +192,9 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
                 id={`${rowId}-type`}
                 defaultValue=""
                 placeholder="Select Type"
-                {...register(`products.${index}.productType`, {
-                  required: true,
-                })}
+                {...register(`products.${index}.productType`)}
               >
-                <option value="" disabled>
+                <option value="">
                   Select Type
                 </option>
                 {productTypes.map((x) => {
@@ -206,13 +204,8 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
               <p>{errors.products?.[index]?.productType?.message}</p>
             </div>
             <div className="col-4">
-              <div className={eventStyle.imageNames}>
-                Product Image:
-                {OriginalFilesInList(
-                  getValues(`products.${index}.productImage`)
-                )}
-              </div>
-              <div className="input-group mb-2">
+              <div className={eventStyle.imageNames}>Product Image:</div>
+              {!hasSavedImage && <div className="input-group product-image-upload">
                 <label
                   className="visually-hidden col-sm-2 col-form-label-sm"
                   htmlFor={`${rowId}-image`}
@@ -225,7 +218,13 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
                   className="form-control form-control-sm"
                   id={`${rowId}-image`}
                   placeholder="Product Image"
-                  {...register(`products.${index}.productImage`)}
+                  {...register(`products.${index}.productImage`, {
+                    onChange: (event) => {
+                      if (event.target.files?.length === 0) {
+                        setValue(`products.${index}.productImage`, "", { shouldDirty: true });
+                      }
+                    },
+                  })}
                 ></input>
                 <button
                   className="btn btn-outline-secondary"
@@ -249,8 +248,16 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
                 >
                   <ActionLabel action="upload">Upload</ActionLabel>
                 </button>
-                <p>{errors.products?.[index]?.productImage?.message}</p>
-              </div>
+              </div>}
+              {hasSavedImage && <div className="product-image-preview">
+                <EventImagePreview key={savedImage} src={eventImageUrl(savedImage)} name={`Product image ${index + 1}`} />
+                <button type="button" className="btn btn-danger btn-sm"
+                  aria-label={`Delete product image ${index + 1}`} title="Delete uploaded image"
+                  onClick={() => setValue(`products.${index}.productImage`, "", { shouldDirty: true, shouldValidate: true })}>
+                  <i className="bi bi-trash" aria-hidden="true" />
+                </button>
+              </div>}
+              <p>{errors.products?.[index]?.productImage?.message}</p>
             </div>
             {member && <div className="col-3">
               <div className={eventStyle.imageNames}>Product Target:</div>
@@ -265,13 +272,10 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
                 className="form-control form-control-sm form-select product-target-select"
                 id={`${rowId}-target`}
                 defaultValue=""
-                placeholder="Select Target"
-                {...register(`products.${index}.productTarget`, {
-                  required: true,
-                })}
+                {...register(`products.${index}.productTarget`)}
               >
-                <option value="" disabled>
-                  Select Target
+                <option value="">
+                  None
                 </option>
                 {productTargets.map((x) => {
                   return <option key={x.id}>{x.category}</option>;
@@ -296,9 +300,7 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
                   className="form-control form-control-sm"
                   id={`${rowId}-price`}
                   placeholder="Enter Price"
-                  {...register(`products.${index}.productPrice`, {
-                    required: true,
-                  })}
+                  {...register(`products.${index}.productPrice`)}
                 ></input>
                 <p>{errors.products?.[index]?.productPrice?.message}</p>
               </div>
@@ -316,9 +318,7 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
                 className="form-control form-control-sm"
                 id={`${rowId}-inventory`}
                 placeholder="Enter Inventory"
-                {...register(`products.${index}.productInventory`, {
-                  required: true,
-                })}
+                {...register(`products.${index}.productInventory`)}
               ></input>
               <p>{errors.products?.[index]?.productInventory?.message}</p>
             </div>
@@ -335,7 +335,7 @@ const EditMemberProduct = ({ eventURL, setProductDetails, onMissingUpload, produ
                 className="form-control form-control-sm"
                 id={`${rowId}-date`}
                 placeholder="Select Date"
-                {...register(`products.${index}.eventDate`, { required: true })}
+                {...register(`products.${index}.eventDate`)}
               ></input>
               <p>{errors.products?.[index]?.eventDate?.message}</p>
             </div>

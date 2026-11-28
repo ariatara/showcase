@@ -22,3 +22,43 @@
   align-items: center;
   gap: 0.5rem;
 }
+
+.row.product-fields {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+
+.product-fields > div {
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-row: span 3;
+  align-items: center;
+  width: auto;
+}
+
+.product-fields > .col-4 { grid-column: span 4; }
+.product-fields > .col-3 { grid-column: span 3; }
+.product-fields > .col-2 { grid-column: span 2; }
+
+.product-image-upload.input-group {
+  flex-wrap: nowrap;
+}
+
+.product-image-preview {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.product-image-preview button {
+  flex-shrink: 0;
+}
+
+.product-image-preview img {
+  display: block;
+  min-width: 0;
+  max-width: 100%;
+  width: 96px;
+  height: 72px;
+  object-fit: contain;
+}

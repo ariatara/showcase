@@ -2,6 +2,25 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { replaceMemberProducts, replaceNonMemberProducts } from "../Utilities/MemberProductWrites.js";
 import { validateNonMemberProducts } from "../Utilities/MemberProductValidation.js";
+import { validateMemberProducts } from "../Utilities/MemberProductValidation.js";
+
+test("partial product validation retains sparse rows and uploaded filenames for both audiences", () => {
+  for (const validate of [validateMemberProducts, validateNonMemberProducts]) {
+    const rows = validate([{}, { productName: "Draft ticket", productImage: "productImage_123_ticket.png", productInventory: "0" }], { allowPartial: true });
+    assert.equal(rows.length, 2);
+    assert.equal(rows[0].productName, null);
+    assert.equal(rows[0].productPrice, null);
+    assert.equal(rows[0].productInventory, null);
+    assert.equal(rows[0].eventDate, null);
+    assert.equal(rows[1].productImage, "productImage_123_ticket.png");
+    assert.equal(rows[1].productInventory, 0);
+    for (const invalid of [{ productPrice: "-1" }, { productPrice: "2.345" }, { productInventory: "1.5" },
+      { productName: "x".repeat(513) }, { eventDate: "2026-02-30" }, { productImage: {} }]) {
+      assert.throws(() => validate([invalid], { allowPartial: true }));
+    }
+    assert.throws(() => validate([{}]), /Complete/);
+  }
+});
 
 test("non-member products validate shared fields without a membership target", () => {
   const product = { productName: "Guest ticket", productType: "Ticket", productPrice: "12.75",
@@ -12,6 +31,21 @@ test("non-member products validate shared fields without a membership target", (
     assert.throws(() => validateNonMemberProducts([{ ...product, ...patch }]));
   }
   assert.throws(() => validateNonMemberProducts(null));
+});
+
+test("product validation accepts free prices but still rejects negative and fractional-cent prices", () => {
+  const product = { productName: "Free admission", productType: "Ticket", productTarget: "Adult",
+    productInventory: 5, eventDate: "2026-12-01" };
+  for (const validate of [validateMemberProducts, validateNonMemberProducts]) {
+    for (const allowPartial of [false, true]) {
+      for (const productPrice of [0, "0", "0.00"]) {
+        assert.equal(validate([{ ...product, productPrice }], { allowPartial })[0].productPrice, "0.00");
+      }
+      for (const productPrice of ["-1", "-0.01", "0.001"]) {
+        assert.throws(() => validate([{ ...product, productPrice }], { allowPartial }));
+      }
+    }
+  }
 });
 
 test("non-member writes use their own table and collection version, retaining product IDs", async () => {

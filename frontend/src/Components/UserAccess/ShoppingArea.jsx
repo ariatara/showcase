@@ -10,7 +10,7 @@ function CartLine({ line, busy, change }) {
   const [quantity, setQuantity] = useState(line.quantity);
   useEffect(() => setQuantity(line.quantity), [line.quantity]);
   return <article className={styles.card}>
-    <h3>{line.name}</h3><p>For {line.first_name} {line.last_name} / {usd(line.unit_cents)} each</p>
+    <h3>{line.name || "Incomplete product"}</h3><p>For {line.first_name} {line.last_name} / {line.unit_cents == null ? "Price unavailable" : `${usd(line.unit_cents)} each`}</p>
     {line.issue && <p role="alert">{line.issue}</p>}
     {line.changed && <p>Product details have changed. Review the current price and availability.</p>}
     <form className={styles.inline} onSubmit={(event) => { event.preventDefault(); change(line.id, Number(quantity)); }}>

@@ -20,7 +20,7 @@ Steps for running the project locally on development box:
 
 5. Select the Run Script option (this may vary with the MySQL client you are using) which will create and pre-populate some of the tables.
 
-   The schema includes migrations 001-004. Do not run those migrations after a fresh installation. For an existing database, back up first and apply only missing migrations in order.
+   The schema includes migrations 001-006, including zero-price products. Do not run those migrations after a fresh installation. For an existing database, back up first and apply only missing migrations in order.
 
 6. Update the database connection details in showcase/backend/Utilities/Datastore.js (if database name is showcase update "user:" and "password:", else update "database" also)
 

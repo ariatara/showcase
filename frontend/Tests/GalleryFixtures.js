@@ -67,7 +67,7 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
     const method = route.request().method();
     if (method === "OPTIONS") return route.fulfill({
       status: 204, headers: { "Access-Control-Allow-Origin": "http://127.0.0.1:5174",
-        "Access-Control-Allow-Credentials": "true", "Access-Control-Allow-Headers": "content-type,x-product-version,x-commerce-csrf",
+        "Access-Control-Allow-Credentials": "true", "Access-Control-Allow-Headers": "content-type,x-product-version,x-product-save-mode,x-commerce-csrf",
         "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS" },
     });
     if (path.startsWith("/Uploads/")) {
@@ -126,8 +126,9 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
       const saved = products.map((product, index) => ({ ...product, productId: product.productId ?? 201 + index,
         version: (product.version ?? 0) + 1 }));
       state.nonMemberProducts = saved.map((product) => ({ id: product.productId, version: product.version,
-        name: product.productName, type: product.productType, image_name: product.productImage,
-        price: product.productPrice, inventory: product.productInventory, event_date: product.eventDate }));
+        name: product.productName || null, type: product.productType || null, image_name: product.productImage,
+        price: product.productPrice === "" ? null : product.productPrice, inventory: product.productInventory === "" ? null : product.productInventory,
+        event_date: product.eventDate || null }));
       state.row.non_member_products_version++;
       return route.fulfill({ json: { Status: true, Result: { products: saved, version: state.row.non_member_products_version } } });
     }

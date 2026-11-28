@@ -4,7 +4,7 @@
 
 Source implementation is complete and locally verified. The real PayPal sandbox release gate is blocked by missing merchant credentials and a registered HTTPS webhook endpoint. No application-database migration, real charge, commit, or deployment was performed.
 
-The bootstrap schema now includes migrations 001-004, including the commerce DDL. Fresh installations run the bootstrap alone; migration scripts are retained for upgrading existing databases. Closely related services/routes may be consolidated to minimize code changes without reducing the agreed behavior.
+The bootstrap schema now includes migrations 001-006, including the commerce DDL, partial product saves and zero-price products. Fresh installations run the bootstrap alone; migration scripts are retained for upgrading existing databases. Closely related services/routes may be consolidated to minimize code changes without reducing the agreed behavior.
 
 ## Implementation handoff
 
@@ -25,7 +25,7 @@ Validation completed: 32 backend unit tests, 26 frontend unit tests, 46 browser 
 
 ### Database rollout
 
-Back up the database before applying DDL. Fresh installations run only `datastore\Schema\BackendSchema.mysql.sql`, which includes migrations 001-004. Existing installations apply only missing migrations from `datastore\Migrations`, in order. Do not rerun additive migrations blindly.
+Back up the database before applying DDL. Fresh installations run only `datastore\Schema\BackendSchema.mysql.sql`, which includes migrations 001-006. Existing installations apply only missing migrations from `datastore\Migrations`, in order. Do not rerun additive migrations blindly.
 
 Migration 003 rejects invalid legacy product inventory/prices before adding commerce metadata. MySQL DDL implicitly commits: on failure, inspect the schema and correct the reported business data before resuming; do not treat the whole script as transactionally rolled back or mark it applied. A rollback must retain financial history and reservations, not drop the commerce tables.
 

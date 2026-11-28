@@ -5,9 +5,17 @@ import { cents, dollars, totals, integer, couponCode } from "../Utilities/Commer
 test("USD conversion is exact and rejects fractions, exponents, negative and unbounded values", () => {
   assert.equal(cents("10.01"), 1001);
   assert.equal(cents("0.1"), 10);
+  assert.equal(cents("0.00"), 0);
+  assert.equal(cents(0), 0);
   assert.equal(dollars(1001), "10.01");
   for (const value of ["1.001", "1e2", "-1", "", null, true, "10000000000"]) assert.throws(() => cents(value));
   for (const value of [null, true, 1.5, "1e2", 0, 100]) assert.throws(() => integer(value, "Quantity", 1, 99));
+});
+test("free product lines keep paid totals exact and zero-total PayPal checkout remains rejected", () => {
+  assert.deepEqual(totals([{ unit_cents: 0, quantity: 2 }, { unit_cents: 1025, quantity: 1 }], null, {}),
+    { subtotal: 1025, discount: 0, fee: 0, total: 1025 });
+  assert.throws(() => totals([{ unit_cents: -1, quantity: 1 }], null, {}), /Price/);
+  assert.throws(() => totals([{ unit_cents: 0, quantity: 1 }], null, {}), /free checkout is not supported/);
 });
 test("discounts precede the disclosed fee and rounding occurs once at order level", () => {
   assert.deepEqual(totals([{ unit_cents: 1001, quantity: 2 }], { kind: "percent", amount: 1000 },

@@ -2,6 +2,19 @@ import { test, expect } from "@playwright/test";
 import { commerceFixture } from "./CommerceFixtures.js";
 import { expectActionIcon } from "./ActionIconAssertions.js";
 
+test("a product changed to a draft has no misleading zero price and can be removed from the cart", async ({ page }) => {
+  const state = await commerceFixture(page);
+  state.lines = [{ id: 1, product_id: 101, member_id: 101, name: null, event_title: "First event", event_url: "gallery_event",
+    first_name: "Test", last_name: "Member", quantity: 1, unit_cents: null, issue: "Product is no longer available.", changed: true }];
+  await page.goto("/shoppingArea");
+  await expect(page.getByRole("heading", { name: "Incomplete product", exact: true })).toBeVisible();
+  await expect(page.getByText(/Price unavailable/)).toBeVisible();
+  await expect(page.getByText("$0.00", { exact: false })).toHaveCount(0);
+  await expect(page.getByRole("link", { name: "Review checkout" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Remove", exact: true }).click();
+  await expect(page.getByText("Your cart is empty.")).toBeVisible();
+});
+
 for (const access of ["guest", "nonmember"]) test(`${access} cannot see member products or prices`, async ({ page }) => {
   const state = await commerceFixture(page, { access });
   await page.goto("/events/gallery_event");

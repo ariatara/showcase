@@ -554,7 +554,8 @@ export const updateMemberProductsByEventAdminAccess = async (request, response) 
     if (!/^[1-9]\d*$/.test(expectedVersion || "")) {
       return response.status(400).json({ Status: false, Error: "Product collection version is required. Reopen the event." });
     }
-    const saved = await replaceMemberProducts(connection, request.params.event_url, request.body, expectedVersion);
+    const saved = await replaceMemberProducts(connection, request.params.event_url, request.body, expectedVersion,
+      { allowPartial: request.get("X-Product-Save-Mode") === "draft" });
     return response.json({ Status: true, ProductsUpdated: saved.products.length, Result: saved });
   } catch (error) {
     console.error("Update member products failed:", error.code || error.message);

@@ -57,7 +57,7 @@ export class CommerceStore {
       if (!event) throw new CommerceError(404, "Published event not found.");
       const [rows] = await db.query(`SELECT p.id,p.name,p.type,p.image_name,p.target,p.price,p.event_date,p.version,
         p.inventory-COALESCE((SELECT SUM(r.quantity) FROM commerce_reservations r WHERE r.product_id=p.id AND r.state='active'),0) AS available
-        FROM member_products p WHERE p.event_url=? AND p.active=TRUE AND p.id>? ORDER BY p.id LIMIT 21`, [eventURL, after]);
+        FROM member_products p WHERE p.event_url=? AND p.active=TRUE AND p.is_draft=FALSE AND p.id>? ORDER BY p.id LIMIT 21`, [eventURL, after]);
       return { products: rows.slice(0, 20).map(({ price, ...product }) => ({ ...product, available: Number(product.available), unit_cents: cents(price) })),
         next: rows.length > 20 ? rows[19].id : null };
     });
@@ -67,7 +67,7 @@ export class CommerceStore {
     await db.query("INSERT INTO commerce_carts(account_id) VALUES(?) ON DUPLICATE KEY UPDATE account_id=account_id", [account.id]);
     const [[cart]] = await db.query("SELECT id,version FROM commerce_carts WHERE account_id=? FOR UPDATE", [account.id]);
     const [items] = await db.query(`SELECT c.*,p.name,p.type,p.image_name,p.target,p.price,p.version AS current_version,
-      p.inventory,p.active,p.event_date,e.id AS event_id,e.url AS event_url,e.event_title,e.published,
+      p.inventory,p.active,p.is_draft,p.event_date,e.id AS event_id,e.url AS event_url,e.event_title,e.published,
       m.first_name,m.last_name,m.membership_category,m.account_email,
       COALESCE((SELECT SUM(oi.quantity) FROM commerce_order_items oi JOIN commerce_reservations r
         ON r.order_id=oi.order_id AND r.product_id=oi.product_id WHERE oi.cart_item_id=c.id AND r.state='active'),0) AS held_for_line,
@@ -79,10 +79,10 @@ export class CommerceStore {
       quantities.set(item.product_id, (quantities.get(item.product_id) || 0) + item.quantity);
       credits.set(item.product_id, (credits.get(item.product_id) || 0) + Number(item.held_for_line));
     }
-    cart.lines = items.map(({ account_email, price, reserved, inventory, active, published, held_for_line, ...item }) => ({
-      ...item, unit_cents: cents(price), available: inventory - Number(reserved),
-      issue: account_email !== account.account_email || item.membership_category !== item.target ? "Member is no longer eligible." :
-        !active || !published ? "Product is no longer available." :
+    cart.lines = items.map(({ account_email, price, reserved, inventory, active, is_draft, published, held_for_line, ...item }) => ({
+      ...item, unit_cents: price == null ? null : cents(price), available: inventory == null ? null : inventory - Number(reserved),
+      issue: !active || is_draft || !published ? "Product is no longer available." :
+        account_email !== account.account_email || item.membership_category !== item.target ? "Member is no longer eligible." :
         quantities.get(item.product_id) > inventory - Number(reserved) + credits.get(item.product_id) ? "Insufficient available inventory." : "",
       changed: item.product_version !== item.current_version,
     }));
@@ -105,7 +105,7 @@ export class CommerceStore {
         integer(input.productId, "Product ID");
         integer(input.memberId, "Member ID");
         const [[product]] = await db.query(`SELECT p.id,p.version,p.target FROM member_products p JOIN events e ON e.url=p.event_url
-          WHERE p.id=? AND p.active=TRUE AND e.published=TRUE FOR UPDATE`, [input.productId]);
+          WHERE p.id=? AND p.active=TRUE AND p.is_draft=FALSE AND e.published=TRUE FOR UPDATE`, [input.productId]);
         if (!product) throw new CommerceError(404, "Product is unavailable.");
         const [[member]] = await db.query("SELECT id FROM members WHERE id=? AND account_email=? AND membership_category=? FOR SHARE",
           [input.memberId, account.account_email, product.target]);

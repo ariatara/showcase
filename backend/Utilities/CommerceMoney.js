@@ -12,10 +12,10 @@ export function integer(value, label, min = 1, max = Number.MAX_SAFE_INTEGER) {
 
 export function cents(value) {
   if (!["string", "number"].includes(typeof value) || !/^\d{1,10}(\.\d{1,2})?$/.test(String(value))) {
-    throw new CommerceError(400, "Price must be a positive USD amount with at most two decimal places.");
+    throw new CommerceError(400, "Price must be a nonnegative USD amount with at most two decimal places.");
   }
   const [whole, fraction = ""] = String(value).split(".");
-  return integer(Number(BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"))), "Price cents");
+  return integer(Number(BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"))), "Price cents", 0);
 }
 
 export function dollars(value) {
@@ -33,7 +33,7 @@ export function couponCode(value) {
 export function totals(lines, coupon, settings) {
   let subtotal = 0n;
   for (const line of lines) {
-    subtotal += BigInt(integer(line.unit_cents, "Price")) * BigInt(integer(line.quantity, "Quantity", 1, 99));
+    subtotal += BigInt(integer(line.unit_cents, "Price", 0)) * BigInt(integer(line.quantity, "Quantity", 1, 99));
   }
   const rounded = (amount, points) => (amount * BigInt(integer(points, "Percentage", 0, 10000)) + 5000n) / 10000n;
   let discount = coupon ? (coupon.kind === "percent" ? rounded(subtotal, coupon.amount) : BigInt(integer(coupon.amount, "Discount"))) : 0n;

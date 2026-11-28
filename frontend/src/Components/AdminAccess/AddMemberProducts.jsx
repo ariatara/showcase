@@ -69,7 +69,7 @@ const AddMemberProduct = ({ setProductDetails, productReceipt }) => {
         productTarget: Yup.string().required("Target is required"),
         productPrice: Yup.number()
           .typeError("Price must be a number")
-          .positive("Price must be a positive number")
+          .min(0, "Price cannot be negative")
           .required("Price is required"),
         productInventory: Yup.number()
           .typeError("Inventory must be a number")
@@ -237,13 +237,12 @@ const AddMemberProduct = ({ setProductDetails, productReceipt }) => {
                 className="form-control form-control-sm form-select"
                 id="productTarget"
                 defaultValue=""
-                placeholder="Select Target"
                 {...register(`products.${index}.productTarget`, {
                   required: true,
                 })}
               >
-                <option value="" disabled>
-                  Select Target
+                <option value="">
+                  None
                 </option>
                 {productTargets.map((x) => {
                   return <option key={x.id}>{x.category}</option>;

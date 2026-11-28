@@ -1,6 +1,6 @@
--- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 004.
+-- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 005.
 -- For existing databases, apply only missing migrations in order instead of rerunning this script.
--- Do not apply migrations 001-004 after installing this consolidated schema.
+-- Do not apply migrations 001-005 after installing this consolidated schema.
 
 /*
 showcase Accounts
@@ -174,18 +174,22 @@ CREATE TABLE IF NOT EXISTS showcase.product_types (
 
  CREATE TABLE IF NOT EXISTS showcase.member_products ( 
 	id                   INT    NOT NULL AUTO_INCREMENT  PRIMARY KEY,
-	name                 VARCHAR(512)    NOT NULL   ,
-	`type`               VARCHAR(256)    NOT NULL   ,
+	name                 VARCHAR(512)    NULL   ,
+	`type`               VARCHAR(256)    NULL   ,
 	image_name           VARCHAR(128)       ,
-	target               VARCHAR(128)    NOT NULL   ,
-	price                DECIMAL(12,2)    NOT NULL   ,
-	inventory            INT    NOT NULL   ,
+	target               VARCHAR(128)    NULL   ,
+	price                DECIMAL(12,2)    NULL   ,
+	inventory            INT    NULL   ,
 	event_url            VARCHAR(64)    NOT NULL   ,
-	event_date           DATE    NOT NULL   ,
+	event_date           DATE    NULL   ,
 	active               BOOLEAN NOT NULL DEFAULT TRUE,
 	version              INT NOT NULL DEFAULT 1,
+	is_draft BOOLEAN GENERATED ALWAYS AS (
+		NULLIF(TRIM(name), '') IS NULL OR NULLIF(TRIM(type), '') IS NULL OR
+		NULLIF(TRIM(target), '') IS NULL OR price IS NULL OR inventory IS NULL OR event_date IS NULL
+	) STORED,
 	CONSTRAINT chk_product_inventory CHECK (inventory >= 0),
-	CONSTRAINT chk_product_price CHECK (price > 0)
+	CONSTRAINT chk_product_price CHECK (price >= 0)
  ) ENGINE=InnoDB AUTO_INCREMENT=9 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE INDEX fk_member_products_events_event_url ON showcase.member_products ( event_url );
@@ -203,17 +207,21 @@ ALTER TABLE showcase.member_products ADD CONSTRAINT fk_member_products_type_prod
 
 CREATE TABLE IF NOT EXISTS showcase.non_member_products ( 
 	id                   INT    NOT NULL AUTO_INCREMENT  PRIMARY KEY,
-	name                 VARCHAR(512)    NOT NULL   ,
-	`type`               VARCHAR(256)    NOT NULL   ,
+	name                 VARCHAR(512)    NULL   ,
+	`type`               VARCHAR(256)    NULL   ,
 	image_name           VARCHAR(128)       ,
-	price                DECIMAL(12,2)    NOT NULL   ,
-	inventory            INT    NOT NULL   ,
+	price                DECIMAL(12,2)    NULL   ,
+	inventory            INT    NULL   ,
 	event_url            VARCHAR(64)    NOT NULL   ,
-	event_date           DATE    NOT NULL   ,
+	event_date           DATE    NULL   ,
 	active               BOOLEAN NOT NULL DEFAULT TRUE,
 	version              INT NOT NULL DEFAULT 1,
+	is_draft BOOLEAN GENERATED ALWAYS AS (
+		NULLIF(TRIM(name), '') IS NULL OR NULLIF(TRIM(type), '') IS NULL OR
+		price IS NULL OR inventory IS NULL OR event_date IS NULL
+	) STORED,
 	CONSTRAINT chk_non_member_product_inventory CHECK (inventory >= 0),
-	CONSTRAINT chk_non_member_product_price CHECK (price > 0)
+	CONSTRAINT chk_non_member_product_price CHECK (price >= 0)
  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 CREATE INDEX fk_non_member_products_events_event_url ON showcase.non_member_products ( event_url );
@@ -268,7 +276,7 @@ CREATE TABLE IF NOT EXISTS showcase.commerce_orders (
     updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
     UNIQUE(account_id,idempotency_key), INDEX(status,expires_at),
     FOREIGN KEY(account_id) REFERENCES showcase.accounts(id), FOREIGN KEY(coupon_id) REFERENCES showcase.commerce_coupons(id),
-    CHECK(currency = 'USD'), CHECK(subtotal_cents > 0 AND discount_cents >= 0 AND fee_cents >= 0),
+    CHECK(currency = 'USD'), CHECK(subtotal_cents >= 0 AND discount_cents >= 0 AND fee_cents >= 0),
     CHECK(status IN ('creating_payment','awaiting_approval','capture_in_progress','payment_pending','paid','cancelled','expired','failed','reconciliation_required','refunded','reversed')),
     CHECK(total_cents > 0 AND total_cents = subtotal_cents - discount_cents + fee_cents)
 ) ENGINE=InnoDB;
@@ -280,7 +288,7 @@ CREATE TABLE IF NOT EXISTS showcase.commerce_order_items (
     INDEX(cart_item_id),
     FOREIGN KEY(order_id) REFERENCES showcase.commerce_orders(id), FOREIGN KEY(product_id) REFERENCES showcase.member_products(id),
     FOREIGN KEY(event_id) REFERENCES showcase.events(id), FOREIGN KEY(member_id) REFERENCES showcase.members(id),
-    CHECK(quantity BETWEEN 1 AND 99), CHECK(unit_cents > 0)
+    CHECK(quantity BETWEEN 1 AND 99), CHECK(unit_cents >= 0)
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS showcase.commerce_reservations (
     order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, product_id INT NOT NULL,

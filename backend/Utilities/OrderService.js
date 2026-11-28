@@ -153,7 +153,7 @@ export class OrderService {
       const account = await this.store.account(db, current.account_id);
       for (const item of current.items) {
         const [[eligible]] = await db.query(`SELECT p.id FROM member_products p JOIN events e ON e.url=p.event_url
-          JOIN members m ON m.id=? WHERE p.id=? AND e.id=? AND p.active=TRUE AND e.published=TRUE
+          JOIN members m ON m.id=? WHERE p.id=? AND e.id=? AND p.active=TRUE AND p.is_draft=FALSE AND e.published=TRUE
           AND m.account_email=? AND m.membership_category=p.target FOR SHARE`,
         [item.member_id, item.product_id, item.event_id, account.account_email]);
         if (!eligible) throw new CommerceError(409, "Event or member eligibility changed. Cancel this checkout and review your cart.");

@@ -162,7 +162,7 @@ export const EditEvent = () => {
     setSaving(true);
     try {
       const result = await saveEvent({ details: { ...eventDetails, nonMemberProductsVersion }, products: productDetails,
-        nonMemberProducts: nonMemberProductDetails, id: eventDetails.eventId });
+        nonMemberProducts: nonMemberProductDetails, id: eventDetails.eventId, allowPartialProducts: true });
       if (result.productReceipt) {
         setProductReceipt(result.productReceipt);
         setEventDetails((current) => ({ ...current, productsVersion: result.productReceipt.version }));

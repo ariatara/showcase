@@ -60,6 +60,44 @@ test("checkout holds stock once, verifies capture once and preserves later cart 
   await assert.rejects(db.query("DELETE FROM events WHERE id=101"));
 });
 
+for (const feeOnly of [false, true]) test(`free products support ${feeOnly ? "fee-only" : "mixed paid"} checkout with correct inventory and amounts`, { skip: !mysqlEnabled }, async (t) => {
+  const { db, connect } = await commerceDatabase(t); await seedCommerce(db);
+  await db.query("UPDATE member_products SET price=0 WHERE id=101");
+  const store = new CommerceStore(connect), paypal = providerDouble(), orders = new OrderService(store, paypal);
+  await store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 2, version: 0 });
+  assert.equal((await store.cart(101)).lines[0].unit_cents, 0);
+  await assert.rejects(store.quote(101), /free checkout is not supported/);
+  if (feeOnly) await store.saveSettings({ version: 1, fee_enabled: true, fee_basis_points: 0, fee_fixed_cents: 100 });
+  else await store.changeCart(101, "add", { productId: 102, memberId: 101, quantity: 1, version: 1 });
+  const quote = await store.quote(101);
+  const order = await orders.checkout(101, { hash: quote.hash, coupon: "", key: "free-product" });
+  assert.equal(Number(order.subtotal_cents), feeOnly ? 0 : 2000);
+  assert.equal(Number(order.total_cents), feeOnly ? 100 : 2000);
+  const [[line]] = await db.query("SELECT unit_cents FROM commerce_order_items WHERE order_id=? AND product_id=101", [order.id]);
+  assert.equal(Number(line.unit_cents), 0);
+  assert.equal((await orders.capture(order.id, 101)).status, "paid");
+  assert.equal((await db.query("SELECT inventory FROM member_products WHERE id=101"))[0][0].inventory, 3);
+  assert.equal((await store.cart(101)).lines.length, 0);
+});
+
+test("partial edits protect reserved inventory and block capture until the product is complete", { skip: !mysqlEnabled }, async (t) => {
+  const { db, connect } = await commerceDatabase(t); await seedCommerce(db);
+  const store = new CommerceStore(connect), paypal = providerDouble(), orders = new OrderService(store, paypal);
+  await store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 2, version: 0 });
+  const quote = await store.quote(101);
+  const order = await orders.checkout(101, { hash: quote.hash, coupon: "", key: "partial-product" });
+  const draft = { productId: 101, version: 1, productName: "Draft ticket", productType: "Ticket", productTarget: "Adult", eventDate: "2026-04-01" };
+  await assert.rejects(replaceMemberProducts(db, "first", [draft], 1, { allowPartial: true }), /reserved units/);
+  const saved = await replaceMemberProducts(db, "first", [{ ...draft, productInventory: 5 }], 1, { allowPartial: true });
+  await assert.rejects(orders.capture(order.id, 101), /eligibility changed/);
+  assert.equal(paypal.captures, 0);
+  await replaceMemberProducts(db, "first", [{ ...saved.products[0], productPrice: "10.25" }], saved.version, { allowPartial: true });
+  assert.equal((await orders.capture(order.id, 101)).status, "paid");
+  assert.equal(paypal.captures, 1);
+  const [[stock]] = await db.query("SELECT inventory FROM member_products WHERE id=101");
+  assert.equal(stock.inventory, 3);
+});
+
 test("coupon reservations enforce global limits concurrently and release once on cancellation", { skip: !mysqlEnabled }, async (t) => {
   const { db, connect } = await commerceDatabase(t); await seedCommerce(db);
   const store = new CommerceStore(connect), orders = new OrderService(store, providerDouble());
