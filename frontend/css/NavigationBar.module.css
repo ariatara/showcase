@@ -1,0 +1,36 @@
+.navigation > div.layout {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  column-gap: 3px;
+}
+.toggle { grid-column: 3; grid-row: 1; }
+.menu { grid-column: 1 / -1; grid-row: 2; }
+.actions {
+  grid-column: 2;
+  grid-row: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 24px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  color: white;
+}
+.actions > li { min-width: 0; }
+.actions > li:not(.identity) { flex-shrink: 0; }
+.identity { display: flex; align-items: center; gap: 6px; }
+.identity svg { flex-shrink: 0; }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 10rem; }
+.cart { display: flex; align-items: center; }
+.identity .logout { display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 4px; margin-inline-start: 10px; }
+.logout i { display: flex; font-size: 20px; }
+
+@media (max-width: 575px) {
+  .navigation .brand { margin-right: 0; }
+}
+
+@media (min-width: 1400px) {
+  .navigation > div.layout { display: flex; }
+}

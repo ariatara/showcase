@@ -5,7 +5,7 @@ import { ServerLocation } from "../../Utilities/Locations";
 import { eventFromRow } from "../../Utilities/EventValidation";
 import { parseEventImagePaths } from "../../Utilities/EventImages";
 import EventViewRenderer from "./EventTemplates/EventViewRenderer";
-import EventMemberProducts from "./EventMemberProducts";
+import EventProducts from "./EventProducts";
 import "../../../css/EditorFonts.css";
 
 export default function ViewEvent() {
@@ -29,5 +29,5 @@ export default function ViewEvent() {
   }, [event_url]);
   if (state.url !== event_url) return <p style={{ marginTop: 100 }}>Loading event...</p>;
   if (state.error) return <p style={{ marginTop: 100 }} role="alert">{state.error}</p>;
-  return <EventViewRenderer event={state.event} memberProducts={<EventMemberProducts eventURL={event_url} />} />;
+  return <EventViewRenderer event={state.event} memberProducts={<EventProducts key={event_url} eventURL={event_url} />} />;
 }

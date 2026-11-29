@@ -8,7 +8,7 @@ function validateProducts(products, member, { allowPartial = false } = {}) {
     product = { ...product };
     const missing = (value) => value == null || (typeof value === "string" && !value.trim());
     for (const [key, limit] of Object.entries({ productName: 512, productType: 256, ...(member ? { productTarget: 128 } : {}) })) {
-      if (allowPartial && missing(product[key])) {
+      if ((allowPartial || key === "productTarget") && missing(product[key])) {
         product[key] = null;
         continue;
       }

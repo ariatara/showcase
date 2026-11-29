@@ -63,6 +63,19 @@ export class CommerceStore {
     });
   }
 
+  async nonMemberCatalog(eventURL, after = 0) {
+    integer(after, "Catalog cursor", 0);
+    if (typeof eventURL !== "string" || eventURL.length > 64) throw new CommerceError(400, "Invalid event URL.");
+    return this.transaction(async (db) => {
+      const [[event]] = await db.query("SELECT id FROM events WHERE url=? AND published=TRUE", [eventURL]);
+      if (!event) throw new CommerceError(404, "Published event not found.");
+      const [rows] = await db.query(`SELECT id,name,price,DATE_FORMAT(event_date, '%Y-%m-%d') AS event_date
+        FROM non_member_products WHERE event_url=? AND active=TRUE AND is_draft=FALSE AND id>? ORDER BY id LIMIT 21`, [eventURL, after]);
+      return { products: rows.slice(0, 20).map(({ price, ...product }) => ({ ...product, unit_cents: cents(price) })),
+        next: rows.length > 20 ? rows[19].id : null };
+    });
+  }
+
   async loadCart(db, account) {
     await db.query("INSERT INTO commerce_carts(account_id) VALUES(?) ON DUPLICATE KEY UPDATE account_id=account_id", [account.id]);
     const [[cart]] = await db.query("SELECT id,version FROM commerce_carts WHERE account_id=? FOR UPDATE", [account.id]);
@@ -82,7 +95,7 @@ export class CommerceStore {
     cart.lines = items.map(({ account_email, price, reserved, inventory, active, is_draft, published, held_for_line, ...item }) => ({
       ...item, unit_cents: price == null ? null : cents(price), available: inventory == null ? null : inventory - Number(reserved),
       issue: !active || is_draft || !published ? "Product is no longer available." :
-        account_email !== account.account_email || item.membership_category !== item.target ? "Member is no longer eligible." :
+        account_email !== account.account_email || (item.target !== null && item.membership_category !== item.target) ? "Member is no longer eligible." :
         quantities.get(item.product_id) > inventory - Number(reserved) + credits.get(item.product_id) ? "Insufficient available inventory." : "",
       changed: item.product_version !== item.current_version,
     }));
@@ -107,8 +120,8 @@ export class CommerceStore {
         const [[product]] = await db.query(`SELECT p.id,p.version,p.target FROM member_products p JOIN events e ON e.url=p.event_url
           WHERE p.id=? AND p.active=TRUE AND p.is_draft=FALSE AND e.published=TRUE FOR UPDATE`, [input.productId]);
         if (!product) throw new CommerceError(404, "Product is unavailable.");
-        const [[member]] = await db.query("SELECT id FROM members WHERE id=? AND account_email=? AND membership_category=? FOR SHARE",
-          [input.memberId, account.account_email, product.target]);
+        const [[member]] = await db.query("SELECT id FROM members WHERE id=? AND account_email=? AND (? IS NULL OR membership_category=?) FOR SHARE",
+          [input.memberId, account.account_email, product.target, product.target]);
         if (!member) throw new CommerceError(403, "Select an eligible registered member from your account.");
         const prior = cart.lines.find((line) => line.product_id === Number(input.productId) && line.member_id === Number(input.memberId));
         if (!prior && cart.lines.length >= 50) throw new CommerceError(400, "A cart can contain at most 50 product/member lines.");

@@ -1,4 +1,5 @@
 import { test, expect } from "@playwright/test";
+import { Buffer } from "node:buffer";
 import { expectActionIcon } from "./ActionIconAssertions.js";
 
 const email = "target+members@example.test";
@@ -97,6 +98,26 @@ async function dismissRoleError(page, message, escape = false) {
   else await dialog.getByRole("button", { name: "OK", exact: true }).click();
   await expect(dialog).toBeHidden();
 }
+
+for (const admin of [false, true]) test(`${admin ? "admin" : "account"} sidebar uses header-only logout`, async ({ page, context, baseURL }) => {
+  const payload = Buffer.from(JSON.stringify({ first_name: "Alex", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url");
+  await context.addCookies([{ name: "loginToken", value: `header.${payload}.signature`, url: baseURL }]);
+  await fixture(page, { admin, dashboard: !admin });
+  const sidebar = page.locator("#menu");
+  await expect(sidebar).toBeVisible();
+  await expect(sidebar.getByText("Logout", { exact: true })).toHaveCount(0);
+  const logout = page.getByRole("navigation").getByRole("button", { name: "Logout", exact: true });
+  await expect(logout).toBeVisible();
+  await page.route("http://localhost:3000/account/logout", async (route) => {
+    await context.clearCookies();
+    await route.fulfill({ json: { Status: true } });
+  });
+  await logout.click();
+  await expect(page).toHaveURL(`${baseURL}/`);
+  await expect(sidebar).toHaveCount(0);
+  await expect(logout).toHaveCount(0);
+  expect(await page.evaluate(() => sessionStorage.getItem("loginSession"))).toBeNull();
+});
 
 test("account role sections use three centered cards with a two-line gap below Email Address", async ({ page }) => {
   const state = await fixture(page);

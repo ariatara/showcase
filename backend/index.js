@@ -41,7 +41,7 @@ Server.use("/auth/commerce", Express.json({ limit: "32kb" }), commerceRoutes.adm
 Server.use("/payments", Express.json({ limit: "256kb" }), commerceRoutes.payments);
 Server.use(Express.json());
 
-Server.use("/user", UserRouter);
+Server.use("/user", commerceRoutes.publicProducts, UserRouter);
 Server.use("/auth", AdminRouter);
 Server.use("/account", AccountRouter);
 Server.use(Express.static(PublicDirectory));

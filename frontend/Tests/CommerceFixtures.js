@@ -3,12 +3,14 @@ import { galleryFixture } from "./GalleryFixtures.js";
 export async function commerceFixture(page, { access = "member", viewTemplate = "signature" } = {}) {
   const gallery = await galleryFixture(page);
   gallery.row.view_template = viewTemplate;
-  const state = { version: 0, lines: [], catalogReads: 0, captures: 0, captureStatus: "paid", quoteError: "", orders: {} };
+  const state = { version: 0, lines: [], catalogReads: 0, captures: 0, captureStatus: "paid", quoteError: "", orders: {}, access };
+  gallery.nonMemberProducts = [{ id: 201, name: "Guest ticket", type: "Ticket", price: "0.00", inventory: 5,
+    event_date: "2026-04-01", image_name: "guest.png" }];
   await page.route("http://localhost:3000/account/commerce/**", async (route) => {
     const request = route.request(), path = new URL(request.url()).pathname, method = request.method();
     if (method === "OPTIONS") return route.fulfill({ status: 204 });
     const ok = (Result) => route.fulfill({ json: { Status: true, Result } });
-    if (access !== "member") return route.fulfill({ status: access === "guest" ? 401 : 403, json: { Status: false, Error: "Member access required." } });
+    if (state.access !== "member") return route.fulfill({ status: state.access === "guest" ? 401 : 403, json: { Status: false, Error: "Member access required." } });
     const body = method === "GET" ? {} : request.postDataJSON();
     if (path.endsWith("/context")) return ok({ accountId: 101, csrf: "test-csrf", paymentsEnabled: true,
       cartVersion: state.version, cartCount: state.lines.reduce((sum, line) => sum + line.quantity, 0),

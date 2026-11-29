@@ -1,15 +1,59 @@
-import { Link } from "react-router-dom";
-import { ShoppingCart } from "phosphor-react";
+import { useEffect, useState } from "react";
+import { Link, useLocation, useNavigate } from "react-router-dom";
+import { ShoppingCart, User } from "phosphor-react";
+import Axios from "axios";
+import { loginDisplayFromCookies } from "../../Utilities/LoginDisplay";
+import { ServerLocation } from "../../Utilities/Locations";
+import { usePopup } from "../../Utilities/usePopup";
+import styles from "../../../css/NavigationBar.module.css";
 
 const NavigationBar = () => {
+  const location = useLocation();
+  const navigate = useNavigate();
+  const { showAlert } = usePopup("Logout");
+  const [identity, setIdentity] = useState(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [loggingOut, setLoggingOut] = useState(false);
+  useEffect(() => {
+    setMenuOpen(false);
+    let timer;
+    const refresh = () => {
+      clearTimeout(timer);
+      let next = null;
+      try { next = loginDisplayFromCookies(document.cookie); }
+      catch { console.warn("Unable to read login details for navigation."); }
+      setIdentity(next);
+      if (next) timer = setTimeout(refresh, Math.min(next.expiresAt - Date.now(), 2147483647));
+    };
+    refresh();
+    window.addEventListener("focus", refresh);
+    return () => { clearTimeout(timer); window.removeEventListener("focus", refresh); };
+  }, [location.key]);
+
+  const handleLogout = async () => {
+    if (loggingOut) return;
+    setLoggingOut(true);
+    try {
+      const { data } = await Axios.get(ServerLocation("/account/logout"), { withCredentials: true });
+      if (data?.Status !== true) throw new Error(data?.Error || "Unable to log out. Please try again.");
+      sessionStorage.removeItem("loginSession");
+      setIdentity(null);
+      navigate("/");
+    } catch (error) {
+      await showAlert(error.response?.data?.Error || error.message || "Unable to log out. Please try again.");
+    } finally {
+      setLoggingOut(false);
+    }
+  };
+
   return (
     <nav
-      className="navbar navbar-expand-lg fixed-top bg-dark"
+      className={`${styles.navigation} navbar navbar-expand-xxl fixed-top bg-dark`}
       data-bs-theme="dark"
       id="MainNavigation"
     >
-      <div className="container-fluid">
-        <a className="navbar-brand" href="/">
+      <div className={`${styles.layout} container-fluid`}>
+        <a className={`${styles.brand} navbar-brand`} href="/">
           <img
             src="Images/Uttoron-Logo.png"
             alt=""
@@ -19,17 +63,16 @@ const NavigationBar = () => {
           ></img>
         </a>
         <button
-          className="navbar-toggler"
+          className={`${styles.toggle} navbar-toggler`}
           type="button"
-          data-bs-toggle="collapse"
-          data-bs-target="#navbarResponsive"
           aria-controls="navbarResponsive"
-          aria-expanded="false"
+          aria-expanded={menuOpen}
           aria-label="Toggle navigation"
+          onClick={() => setMenuOpen((open) => !open)}
         >
           <span className="navbar-toggler-icon"></span>
         </button>
-        <div className="collapse navbar-collapse" id="navbarResponsive">
+        <div className={`${styles.menu} collapse navbar-collapse${menuOpen ? " show" : ""}`} id="navbarResponsive">
           <ul className="navbar-nav me-auto ms-10 mb-2 mb-lg-0">
             <li className="nav-item">
               <a className="nav-link fw-semibold text-orangered" href="#">
@@ -260,34 +303,22 @@ const NavigationBar = () => {
               </ul>
             </li>
           </ul>
-          <ul className="navbar-nav me-right mb-lg-0">
-            {/*
-            <li className="nav-item">
-              <Link
-                to={"/"}
-                className="btn btn-custom text-white rounded-5 me-2"
-              >
-                <i className="bi bi-box-arrow-in-right"></i> Login
-              </Link>
-            </li>
-            */}
-            {/*
-            <li className="nav-item">
-              <Link
-                to={"/createAccount"}
-                className="btn btn-primary text-white rounded-5 me-2"
-              >
-                Register
-              </Link>
-            </li>
-            */}
-            <li className="nav-item">
-              <Link to="/shoppingArea" aria-label="View cart">
-                <ShoppingCart size={32} className="text-white me-2" />
-              </Link>
-            </li>
-          </ul>
         </div>
+        {identity && <ul className={styles.actions}>
+          <li>
+            <Link to="/shoppingArea" aria-label="View cart" className={styles.cart}>
+              <ShoppingCart size={32} className="text-white" aria-hidden="true" />
+            </Link>
+          </li>
+          <li className={styles.identity} aria-label={`Signed in as ${identity.firstName}`}>
+            <User size={24} aria-hidden="true" />
+            <span className={styles.name} title={identity.firstName}>{identity.firstName}</span>
+            <button type="button" className={`${styles.logout} btn btn-danger`} aria-label="Logout" title="Logout"
+              onClick={handleLogout} disabled={loggingOut} aria-busy={loggingOut}>
+              <i className="bi-power" aria-hidden="true" />
+            </button>
+          </li>
+        </ul>}
       </div>
     </nav>
   );

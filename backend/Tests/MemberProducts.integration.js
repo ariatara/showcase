@@ -55,6 +55,31 @@ for (const upgrade of [false, true]) test(`free product prices persist on ${upgr
   assert.equal(catalog.products[0].unit_cents, 0);
 });
 
+for (const upgrade of [false, true]) test(`None-target member products remain visible on ${upgrade ? "upgraded" : "fresh"} databases`, { skip: !mysqlEnabled }, async (t) => {
+  const { db, connect } = await commerceDatabase(t, upgrade);
+  await seedCommerce(db);
+  const saved = await replaceMemberProducts(db, "first", [{ productId: 101, version: 1,
+    productName: "General admission", productType: "Ticket", productTarget: "", productPrice: "10.25",
+    productInventory: 5, eventDate: "2026-12-01", productImage: "admission.png" }], 1, { allowPartial: true });
+  const [[row]] = await db.query("SELECT id,target,is_draft,image_name FROM member_products WHERE id=101");
+  assert.equal(row.is_draft, 0);
+  assert.equal(row.target, null);
+  assert.equal(row.image_name, "admission.png");
+  assert.equal(saved.products[0].productId, row.id);
+  const store = new CommerceStore(connect);
+  assert.equal((await store.catalog(101, "first")).products[0].id, row.id);
+  await assert.rejects(store.changeCart(101, "add", { productId: row.id, memberId: 102, quantity: 1, version: 0 }), { status: 403 });
+  const cart = await store.changeCart(101, "add", { productId: row.id, memberId: 101, quantity: 1, version: 0 });
+  assert.equal(cart.lines[0].issue, "");
+  assert.equal((await store.quote(101)).amounts.total, 1025);
+  await db.query("INSERT INTO membership_categories(category) VALUES('Other category')");
+  await db.query("UPDATE members SET membership_category='Other category' WHERE id=101");
+  assert.equal((await store.quote(101)).amounts.total, 1025);
+  await db.query("UPDATE member_products SET target='Adult' WHERE id=101");
+  await assert.rejects(store.quote(101), /no longer eligible/);
+  await assert.rejects(store.changeCart(101, "add", { productId: row.id, memberId: 101, quantity: 1, version: cart.version }), { status: 403 });
+});
+
 test("making a cart product incomplete leaves a readable, removable but unpurchasable cart item", { skip: !mysqlEnabled }, async (t) => {
   const { db, connect } = await commerceDatabase(t);
   await seedCommerce(db);

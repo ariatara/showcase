@@ -8,7 +8,8 @@
 
 .tabs {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   gap: 4px;
   padding: 8px 8px 0;
   border-bottom: 1px solid #65717a;

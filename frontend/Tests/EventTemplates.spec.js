@@ -13,7 +13,7 @@ for (const width of [390, 768, 1440, 1920]) {
     await expect(page.getByRole("heading", { level: 1 })).toHaveText(state.row.event_title);
     await expect(page.getByText("Upper hub text")).toBeVisible();
     await expect(page.getByText("Lower hub text")).toBeVisible();
-    await expect(page.getByRole("link", { name: /sign in/i })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Event Products", exact: true }).getByRole("tab", { name: "Non-Member Products", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: `node_modules/.cache/playwright-results/signature-${width}.png`, fullPage: true });
   });
@@ -103,7 +103,7 @@ for (const width of [390, 768, 1440, 1920]) {
       await expect(region.getByRole("button", { name: /^Open / })).toHaveCount(3);
     }
     await expect(festive.locator("strong").filter({ hasText: "Upper hub text" })).toBeVisible();
-    await expect(page.getByRole("region", { name: "Member Products", exact: true }).getByRole("link", { name: /sign in/i })).toBeVisible();
+    await expect(page.getByRole("region", { name: "Event Products", exact: true }).getByRole("tab", { name: "Non-Member Products", exact: true })).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await page.screenshot({ path: test.info().outputPath(`festive-${width}.png`), fullPage: true });
     for (const hub of ["Upper", "Lower"]) {
@@ -132,17 +132,15 @@ for (const banner of ["", "broken-banner.png"]) test(`Festive handles empty hubs
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 
-test("Festive exposes the shared member catalog and Add to cart flow", async ({ page }) => {
+test("Festive exposes compact product counts without cart controls", async ({ page }) => {
   const state = await commerceFixture(page, { viewTemplate: "festive" });
   await page.setViewportSize({ width: 390, height: 900 });
   await page.goto("/events/gallery_event");
   await expect(page.locator('[data-event-template="festive"]')).toBeVisible();
-  await page.getByLabel("Member for First ticket").selectOption("101");
-  await page.getByRole("button", { name: "Add to cart" }).click();
-  await expect(page.getByText("Added to cart.")).toBeVisible();
-  await expect(page.getByRole("link", { name: "View cart (1)" })).toBeVisible();
-  expect(state.lines).toHaveLength(1);
-  expect(state.lines[0].product_id).toBe(101);
+  await page.getByLabel("Count for First ticket").fill("2");
+  await expect(page.getByLabel("Count for First ticket")).toHaveValue("2");
+  await expect(page.getByRole("button", { name: "Add to cart" })).toHaveCount(0);
+  expect(state.lines).toHaveLength(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
 

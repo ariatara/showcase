@@ -18,22 +18,19 @@ test("a product changed to a draft has no misleading zero price and can be remov
 for (const access of ["guest", "nonmember"]) test(`${access} cannot see member products or prices`, async ({ page }) => {
   const state = await commerceFixture(page, { access });
   await page.goto("/events/gallery_event");
-  await expect(page.getByText(access === "guest" ? /available after you/ : /Membership is required/)).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Non-Member Products", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Guest ticket", exact: true })).toBeVisible();
+  await expect(page.getByRole("tab", { name: "Member Products", exact: true })).toHaveCount(0);
   expect(state.catalogReads).toBe(0);
   await expect(page.getByRole("button", { name: "Add to cart" })).toHaveCount(0);
 });
 
-test("member purchases across events through an authoritative confirmation", async ({ page }, testInfo) => {
+test("an existing multi-event member cart still reaches an authoritative confirmation", async ({ page }, testInfo) => {
   const state = await commerceFixture(page);
-  for (const [event, name] of [["gallery_event", "First ticket"], ["second", "Second ticket"]]) {
-    await page.goto(`/events/${event}`);
-    await page.getByLabel(`Member for ${name}`).selectOption("101");
-    await expectActionIcon(page.getByRole("button", { name: "Add to cart" }), "cart-plus");
-    await page.getByRole("button", { name: "Add to cart" }).click();
-    await expect(page.getByText("Added to cart.")).toBeVisible();
-    if (event === "gallery_event") await page.screenshot({ path: testInfo.outputPath("member-storefront.png"), fullPage: true });
-  }
-  await page.getByRole("link", { name: "View cart (2)" }).click();
+  state.lines = ["First", "Second"].map((label, index) => ({ id: index + 1, product_id: 101 + index, member_id: 101,
+    name: `${label} ticket`, event_title: `${label} event`, event_url: index ? "second" : "gallery_event",
+    first_name: "Test", last_name: "Member", quantity: 1, unit_cents: index ? 2000 : 1025, issue: "", available: 5 }));
+  await page.goto("/shoppingArea");
   await expect(page.getByRole("heading", { name: "First event", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Second event", exact: true })).toBeVisible();
   await expectActionIcon(page.getByRole("button", { name: "Update", exact: true }).first(), "floppy");

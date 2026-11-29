@@ -1,23 +1,10 @@
-import { useParams, useNavigate, Link, Outlet } from "react-router-dom";
+import { useParams, Link, Outlet } from "react-router-dom";
 import Axios from "axios";
 
 const AccountDashboard = () => {
   Axios.defaults.withCredentials = true;
 
   const { account_email } = useParams();
-
-  const NavigateTo = useNavigate();
-
-  const handleLogout = () => {
-    Axios.get("http://localhost:3000/account/logout")
-      .then((result) => {
-        if (result.data.Status) {
-          sessionStorage.removeItem("loginSession");
-          NavigateTo("/");
-        }
-      })
-      .catch((error) => console.log(error));
-  };
 
   return (
     <div className="container-fluid pt-6">
@@ -65,12 +52,6 @@ const AccountDashboard = () => {
                 >
                   <i className="fs-4 bi-bag-fill ms-2"></i>
                   <span className="ms-2 d-none d-sm-inline">View Orders</span>
-                </Link>
-              </li>
-              <li className="w-100" onClick={handleLogout}>
-                <Link className="nav-link px-0 align-middle text-white">
-                  <i className="fs-4 bi-power ms-2"></i>
-                  <span className="ms-2 d-none d-sm-inline">Logout</span>
                 </Link>
               </li>
             </ul>

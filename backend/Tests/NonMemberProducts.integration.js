@@ -37,6 +37,7 @@ test("non-member API and migration preserve both audiences with independent, ver
     await runSql(db, "../../datastore/Migrations/004_non_member_product_editing.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/005_partial_product_save.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/006_free_product_prices.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/007_optional_member_product_targets.mysql.sql", database);
     const [legacy] = await db.query("SELECT id, name, price, inventory, active, version FROM non_member_products ORDER BY id");
     assert.deepEqual(legacy.map(({ price, active, version }) => [price, active, version]), [["20.00", 1, 1], ["25.00", 1, 1]]);
     const [memberBefore] = await db.query("SELECT * FROM member_products");

@@ -106,11 +106,18 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
     if (path.startsWith("/user/events/") && !state.row.published) {
       return route.fulfill({ status: 404, json: { Status: false, Error: "Event not found." } });
     }
+    if (path.startsWith("/user/events/") && path.endsWith("/non-member-products")) {
+      return route.fulfill({ json: { Status: true, Result: { products: state.nonMemberProducts.map((product) => ({
+        id: product.id, name: product.name, unit_cents: Math.round(Number(product.price) * 100), event_date: product.event_date,
+      })), next: null } } });
+    }
     if (path.startsWith("/user/events/") || path.startsWith("/auth/events/url/")) {
       return route.fulfill({ json: { Status: true, Result: [state.row] } });
     }
     if (path === "/auth/events") return route.fulfill({ json: { Status: true, Result: [state.row] } });
-    if (path === "/account/commerce/context") return route.fulfill({ status: 401, json: { Status: false, Error: "Sign in to purchase." } });
+    if (path === "/account/commerce/context" || /^\/account\/commerce\/events\/[^/]+\/products$/.test(path)) {
+      return route.fulfill({ status: 401, json: { Status: false, Error: "Sign in to purchase." } });
+    }
     if (path.startsWith("/auth/nonMemberProducts/")) {
       if (method === "GET") {
         if (state.failNonMemberLoad) return route.fulfill({ status: 500, json: { Status: false, Error: "Non-member products unavailable." } });

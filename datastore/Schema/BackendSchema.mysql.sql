@@ -1,6 +1,6 @@
--- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 005.
+-- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 007.
 -- For existing databases, apply only missing migrations in order instead of rerunning this script.
--- Do not apply migrations 001-005 after installing this consolidated schema.
+-- Do not apply migrations 001-007 after installing this consolidated schema.
 
 /*
 showcase Accounts
@@ -186,7 +186,7 @@ CREATE TABLE IF NOT EXISTS showcase.product_types (
 	version              INT NOT NULL DEFAULT 1,
 	is_draft BOOLEAN GENERATED ALWAYS AS (
 		NULLIF(TRIM(name), '') IS NULL OR NULLIF(TRIM(type), '') IS NULL OR
-		NULLIF(TRIM(target), '') IS NULL OR price IS NULL OR inventory IS NULL OR event_date IS NULL
+		price IS NULL OR inventory IS NULL OR event_date IS NULL
 	) STORED,
 	CONSTRAINT chk_product_inventory CHECK (inventory >= 0),
 	CONSTRAINT chk_product_price CHECK (price >= 0)

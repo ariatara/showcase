@@ -75,7 +75,7 @@ export function productValidationErrors(products, { requiresTarget = true, allow
     const textFields = { productName: "Product Name", productType: "Product Type",
       ...(requiresTarget ? { productTarget: "Product Target" } : {}) };
     for (const [key, label] of Object.entries(textFields)) {
-      if (!(allowPartial && missing(product[key])) && (typeof product[key] !== "string" || !product[key].trim())) {
+      if (!((allowPartial || key === "productTarget") && missing(product[key])) && (typeof product[key] !== "string" || !product[key].trim())) {
         report(`${label} must be completed.`);
       }
     }

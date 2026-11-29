@@ -20,7 +20,9 @@ Steps for running the project locally on development box:
 
 5. Select the Run Script option (this may vary with the MySQL client you are using) which will create and pre-populate some of the tables.
 
-   The schema includes migrations 001-006, including zero-price products. Do not run those migrations after a fresh installation. For an existing database, back up first and apply only missing migrations in order.
+   The schema includes migrations 001-007, including zero-price products and optional member product targets. Do not run those migrations after a fresh installation. For an existing database, back up first and apply only missing migrations in order.
+
+   Member Product Target **None** means no membership-category restriction; it is stored as NULL, not as a category. Member access and account ownership are still required. Products missing name, type, price, inventory, or date remain drafts and are not shown in Event View.
 
 6. Update the database connection details in showcase/backend/Utilities/Datastore.js (if database name is showcase update "user:" and "password:", else update "database" also)
 

@@ -40,6 +40,7 @@ export async function commerceDatabase(t, upgrade = false, beforeCommerce) {
     await runSql(db, "../../datastore/Migrations/004_non_member_product_editing.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/005_partial_product_save.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/006_free_product_prices.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/007_optional_member_product_targets.mysql.sql", database);
   }
   const connect = () => MySQL.createConnection({ ...options, database });
   return { db, connect };

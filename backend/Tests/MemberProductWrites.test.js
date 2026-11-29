@@ -22,6 +22,18 @@ test("partial product validation retains sparse rows and uploaded filenames for 
   }
 });
 
+test("None is a valid member product target without enabling partial saves", () => {
+  const product = { productName: "Admission", productType: "Ticket", productPrice: "0",
+    productInventory: 5, eventDate: "2026-12-01" };
+  for (const productTarget of [undefined, null, "", "   "]) {
+    assert.equal(validateMemberProducts([{ ...product, productTarget }])[0].productTarget, null);
+  }
+  for (const productTarget of [false, 42, {}, [], "x".repeat(129)]) {
+    assert.throws(() => validateMemberProducts([{ ...product, productTarget }]));
+  }
+  assert.throws(() => validateMemberProducts([{ ...product, productName: "" }]));
+});
+
 test("non-member products validate shared fields without a membership target", () => {
   const product = { productName: "Guest ticket", productType: "Ticket", productPrice: "12.75",
     productInventory: 0, eventDate: "2026-12-01" };
