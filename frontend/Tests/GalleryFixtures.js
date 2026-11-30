@@ -108,7 +108,8 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
     }
     if (path.startsWith("/user/events/") && path.endsWith("/non-member-products")) {
       return route.fulfill({ json: { Status: true, Result: { products: state.nonMemberProducts.map((product) => ({
-        id: product.id, name: product.name, unit_cents: Math.round(Number(product.price) * 100), event_date: product.event_date,
+        id: product.id, name: product.name, image_name: product.image_name,
+        unit_cents: Math.round(Number(product.price) * 100), event_date: product.event_date,
       })), next: null } } });
     }
     if (path.startsWith("/user/events/") || path.startsWith("/auth/events/url/")) {

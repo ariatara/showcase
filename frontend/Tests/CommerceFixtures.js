@@ -19,7 +19,7 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
       state.catalogReads++;
       const second = path.includes("/second/");
       return ok({ products: [{ id: second ? 102 : 101, name: second ? "Second ticket" : "First ticket", type: "Ticket",
-        target: "Adult", unit_cents: second ? 2000 : 1025, available: 5, event_date: "2026-04-01" }], next: null });
+        target: "Adult", image_name: "member ticket.png", unit_cents: second ? 2000 : 1025, available: 5, event_date: "2026-04-01" }], next: null });
     }
     if (path.endsWith("/cart")) return ok({ version: state.version, lines: state.lines });
     if (path.includes("/cart/items")) {

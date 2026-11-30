@@ -69,7 +69,7 @@ export class CommerceStore {
     return this.transaction(async (db) => {
       const [[event]] = await db.query("SELECT id FROM events WHERE url=? AND published=TRUE", [eventURL]);
       if (!event) throw new CommerceError(404, "Published event not found.");
-      const [rows] = await db.query(`SELECT id,name,price,DATE_FORMAT(event_date, '%Y-%m-%d') AS event_date
+      const [rows] = await db.query(`SELECT id,name,image_name,price,DATE_FORMAT(event_date, '%Y-%m-%d') AS event_date
         FROM non_member_products WHERE event_url=? AND active=TRUE AND is_draft=FALSE AND id>? ORDER BY id LIMIT 21`, [eventURL, after]);
       return { products: rows.slice(0, 20).map(({ price, ...product }) => ({ ...product, unit_cents: cents(price) })),
         next: rows.length > 20 ? rows[19].id : null };

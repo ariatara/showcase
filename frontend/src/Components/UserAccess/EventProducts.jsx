@@ -4,6 +4,7 @@ import ActionLabel from "../ActionLabel";
 import EventProductTabs from "../AdminAccess/EventProductTabs";
 import { commerceRequest, usd } from "../../Utilities/CommerceApi";
 import { eventDate } from "../../Utilities/EventViewFormatting";
+import { eventImageUrl } from "../../Utilities/EventImages";
 import styles from "../../../css/EventProducts.module.css";
 
 function useCatalog(path, refreshOnFocus = false) {
@@ -39,9 +40,20 @@ function useCatalog(path, refreshOnFocus = false) {
   return { ...state, loadingMore, more, retry: () => setRefresh((value) => value + 1) };
 }
 
+function ProductPicture({ filename, name }) {
+  const [failed, setFailed] = useState(false);
+  return <div className={styles.picture}>
+    {filename && !failed
+      ? <img src={eventImageUrl(filename)} alt={name} loading="lazy" decoding="async" onError={() => setFailed(true)} />
+      : <span>{filename ? "Image unavailable" : "No image"}</span>}
+  </div>;
+}
+ProductPicture.propTypes = { filename: PropTypes.string, name: PropTypes.string.isRequired };
+
 function Product({ product }) {
   const [count, setCount] = useState(1);
   return <article className={styles.product} aria-label={product.name}>
+    <ProductPicture key={product.image_name || ""} filename={product.image_name} name={product.name} />
     <div><span className={styles.label}>Product Name</span><h3>{product.name}</h3></div>
     <div><span className={styles.label}>Price</span><p>{usd(product.unit_cents)}</p></div>
     <div><span className={styles.label}>Date</span><p>{eventDate(product.event_date)}</p></div>

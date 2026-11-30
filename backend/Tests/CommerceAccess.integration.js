@@ -66,17 +66,19 @@ test("event product catalogs keep non-member products public and require the Mem
     return { status: response.status, body: await response.json() };
   };
   const publicPath = "/user/events/first/non-member-products", memberPath = "/account/commerce/events/first/products";
-  await db.query("UPDATE member_products SET target=NULL WHERE id=101");
+  await db.query("UPDATE member_products SET target=NULL,image_name='member ticket.png' WHERE id=101");
   await db.query("INSERT INTO member_products(name,event_url) VALUES ('Unfinished', 'first')");
-  await db.query("INSERT INTO non_member_products(name,type,price,inventory,event_url,event_date) VALUES ?",
-    [Array.from({ length: 21 }, (_, index) => [`Public ${index}`, "Ticket", index, 5, "first", "2026-04-01"])]);
+  await db.query("INSERT INTO non_member_products(name,type,price,inventory,event_url,event_date,image_name) VALUES ?",
+    [Array.from({ length: 21 }, (_, index) => [`Public ${index}`, "Ticket", index, 5, "first", "2026-04-01", index === 0 ? "guest ticket.png" : null])]);
   await db.query("INSERT INTO non_member_products(name,event_url) VALUES ('Incomplete', 'first')");
   await db.query("INSERT INTO non_member_products(name,type,price,inventory,event_url,event_date,active) VALUES ('Retired','Ticket',1,1,'first','2026-04-01',FALSE)");
   const result = await request(publicPath);
   assert.equal(result.status, 200);
   assert.equal(result.body.Result.products.length, 20);
   assert.equal(result.body.Result.products[0].unit_cents, 0);
-  assert.deepEqual(Object.keys(result.body.Result.products[0]).sort(), ["event_date", "id", "name", "unit_cents"]);
+  assert.equal(result.body.Result.products[0].image_name, "guest ticket.png");
+  assert.equal(result.body.Result.products[1].image_name, null);
+  assert.deepEqual(Object.keys(result.body.Result.products[0]).sort(), ["event_date", "id", "image_name", "name", "unit_cents"]);
   assert.equal((await request(`${publicPath}?after=${result.body.Result.next}`, "invalid")).body.Result.products.length, 1);
   assert.equal((await request(`${publicPath}?after=-1`)).status, 400);
   assert.equal((await request(memberPath)).status, 401);
@@ -86,7 +88,10 @@ test("event product catalogs keep non-member products public and require the Mem
     const response = await request(memberPath, token);
     const allowed = Array.isArray(roles) && roles.includes("Member");
     assert.equal(response.status, allowed ? 200 : 403);
-    if (allowed) assert.deepEqual(response.body.Result.products.map((row) => row.id), [101]);
+    if (allowed) {
+      assert.deepEqual(response.body.Result.products.map((row) => row.id), [101]);
+      assert.equal(response.body.Result.products[0].image_name, "member ticket.png");
+    }
   }
   const expired = JWToken.sign({ id: 101, account_email: "one@example.invalid", account_roles: ["Member"] }, SECRETS.SITEKEY, { expiresIn: -1 });
   assert.equal((await request(memberPath, expired)).status, 401);
