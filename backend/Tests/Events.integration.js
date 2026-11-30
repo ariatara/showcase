@@ -26,6 +26,7 @@ const nonMemberMigration = await readFile(new URL("../../datastore/Migrations/00
 const partialProductMigration = await readFile(new URL("../../datastore/Migrations/005_partial_product_save.mysql.sql", import.meta.url), "utf8");
 const freeProductMigration = await readFile(new URL("../../datastore/Migrations/006_free_product_prices.mysql.sql", import.meta.url), "utf8");
 const optionalTargetMigration = await readFile(new URL("../../datastore/Migrations/007_optional_member_product_targets.mysql.sql", import.meta.url), "utf8");
+const cartMigration = await readFile(new URL("../../datastore/Migrations/008_event_product_cart.mysql.sql", import.meta.url), "utf8");
 
 async function runScript(db, script, database) {
   const scoped = script.replaceAll("showcase.", `\`${database}\`.`)
@@ -93,6 +94,7 @@ for (const upgrade of [false, true]) {
         await runScript(db, partialProductMigration, database);
         await runScript(db, freeProductMigration, database);
         await runScript(db, optionalTargetMigration, database);
+        await runScript(db, cartMigration, database);
       }
       const app = Express();
       app.use(Express.json());

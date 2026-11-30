@@ -17,16 +17,11 @@
   padding: 16px 0;
   overflow-wrap: anywhere;
 }
-.product + .product { border-top: 1px solid #65717a; }
-.picture {
-  display: grid;
-  place-items: center;
-  align-self: center;
-  width: 6rem;
-  max-width: 100%;
-}
-.picture img { display: block; width: 100%; height: auto; max-height: 6rem; object-fit: contain; }
-.picture span { padding: 6px; color: #d5dae0; font-size: .875rem; text-align: center; }
+.entry + .entry { border-top: 1px solid #65717a; }
+.purchase { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 0 16px; }
+.purchase > button { margin-left: auto; }
+.purchase > p, .purchase > span { flex-basis: 100%; }
+.purchase p { margin: 0; }
 .product h3, .product p { margin: 8px 0 0; color: inherit; font-family: inherit; font-size: 1rem; line-height: 1.5; }
 .label { display: block; color: #d5dae0; font-size: .875rem; }
 .product input {

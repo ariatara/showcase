@@ -30,10 +30,9 @@ async function replaceProducts(connection, eventURL, products, expectedVersion, 
       } else {
         const stored = current.find((item) => item.id === product.productId);
         if (!stored || stored.version !== product.version) throw new CommerceError(409, "Product changed or belongs to another event. Reopen the event.");
-        if (member) {
-          const [[held]] = await connection.query("SELECT COALESCE(SUM(quantity),0) AS quantity FROM commerce_reservations WHERE product_id = ? AND state = 'active'", [product.productId]);
-          if (product.productInventory < Number(held.quantity)) throw new CommerceError(409, "Inventory cannot be lower than reserved units.");
-        }
+        const column = member ? "product_id" : "non_member_product_id";
+        const [[held]] = await connection.query(`SELECT COALESCE(SUM(quantity),0) AS quantity FROM commerce_reservations WHERE ${column} = ? AND state = 'active'`, [product.productId]);
+        if (product.productInventory < Number(held.quantity)) throw new CommerceError(409, "Inventory cannot be lower than reserved units.");
         await connection.query(`UPDATE ${table} SET name=?, type=?, image_name=?, ${member ? "target=?, " : ""}price=?, inventory=?,
           event_url=?, event_date=?, active=TRUE, version=version+1 WHERE id=?`, [...values, product.productId]);
         product.version++;

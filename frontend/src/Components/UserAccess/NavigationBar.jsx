@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { ShoppingCart, User } from "phosphor-react";
 import Axios from "axios";
 import { loginDisplayFromCookies } from "../../Utilities/LoginDisplay";
 import { ServerLocation } from "../../Utilities/Locations";
 import { usePopup } from "../../Utilities/usePopup";
+import { useCommerceContext } from "../../Utilities/CommerceApi";
 import styles from "../../../css/NavigationBar.module.css";
 
 const NavigationBar = () => {
   const location = useLocation();
   const navigate = useNavigate();
   const { showAlert } = usePopup("Logout");
+  const cart = useCommerceContext();
   const [identity, setIdentity] = useState(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
@@ -28,7 +30,7 @@ const NavigationBar = () => {
     refresh();
     window.addEventListener("focus", refresh);
     return () => { clearTimeout(timer); window.removeEventListener("focus", refresh); };
-  }, [location.key]);
+  }, [location.key, cart.accountId]);
 
   const handleLogout = async () => {
     if (loggingOut) return;
@@ -37,6 +39,7 @@ const NavigationBar = () => {
       const { data } = await Axios.get(ServerLocation("/account/logout"), { withCredentials: true });
       if (data?.Status !== true) throw new Error(data?.Error || "Unable to log out. Please try again.");
       sessionStorage.removeItem("loginSession");
+      cart.clearSession();
       setIdentity(null);
       navigate("/");
     } catch (error) {
@@ -304,20 +307,24 @@ const NavigationBar = () => {
             </li>
           </ul>
         </div>
-        {identity && <ul className={styles.actions}>
-          <li>
-            <Link to="/shoppingArea" aria-label="View cart" className={styles.cart}>
+        {(identity || cart.status !== "guest") && <ul className={styles.actions}>
+          {cart.status !== "guest" && <li>
+            <button type="button" aria-label={cart.status === "error" ? "Shopping cart unavailable" : cart.status === "loading"
+              ? "Shopping cart, loading" : `Shopping cart, ${cart.cartCount} ${cart.cartCount === 1 ? "item" : "items"}`}
+              className={styles.cart} onClick={cart.openDrawer} aria-haspopup="dialog" aria-expanded={cart.drawerOpen}>
               <ShoppingCart size={32} className="text-white" aria-hidden="true" />
-            </Link>
-          </li>
-          <li className={styles.identity} aria-label={`Signed in as ${identity.firstName}`}>
+              {(cart.status === "error" || (cart.status === "ready" && cart.cartCount > 0)) &&
+                <span className={styles.badge} aria-hidden="true">{cart.status === "error" ? "!" : cart.cartCount}</span>}
+            </button>
+          </li>}
+          {identity && <li className={styles.identity} aria-label={`Signed in as ${identity.firstName}`}>
             <User size={24} aria-hidden="true" />
             <span className={styles.name} title={identity.firstName}>{identity.firstName}</span>
             <button type="button" className={`${styles.logout} btn btn-danger`} aria-label="Logout" title="Logout"
               onClick={handleLogout} disabled={loggingOut} aria-busy={loggingOut}>
               <i className="bi-power" aria-hidden="true" />
             </button>
-          </li>
+          </li>}
         </ul>}
       </div>
     </nav>

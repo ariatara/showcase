@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { commerceDatabase, mysqlEnabled, seedCommerce, runSql } from "./CommerceFixtures.js";
 
-for (const upgrade of [false, true, "current"]) {
+for (const upgrade of [false, true, "current", "pre008"]) {
   test(`commerce schema ${upgrade === "current" ? "current-schema upgrade" : upgrade ? "pre-001 upgrade" : "fresh"} defaults and constraints`, { skip: !mysqlEnabled }, async (t) => {
     const { db } = await commerceDatabase(t, upgrade);
     await db.query("INSERT INTO events (page_title,url) VALUES ('Draft','draft')");
@@ -18,6 +18,60 @@ for (const upgrade of [false, true, "current"]) {
     assert.equal(column.Type, "decimal(12,2)");
   });
 }
+
+  test("008 preserves populated member carts, pending and paid orders and reservations", { skip: !mysqlEnabled }, async (t) => {
+    const tables = ["member_products", "commerce_carts", "commerce_cart_items", "commerce_orders", "commerce_order_items", "commerce_reservations"];
+    const before = {};
+    const { db } = await commerceDatabase(t, "pre008", async (legacy) => {
+      await seedCommerce(legacy);
+      await legacy.query("INSERT INTO commerce_carts(id,account_id,version) VALUES(42,101,7)");
+      await legacy.query("INSERT INTO commerce_cart_items(id,cart_id,product_id,member_id,quantity,version,product_version) VALUES(51,42,101,101,2,3,1)");
+      for (const [id, status, capture] of [["legacy-pending", "awaiting_approval", null], ["legacy-paid", "paid", "CAPTURE-OLD"]]) {
+        await legacy.query(`INSERT INTO commerce_orders(id,account_id,cart_version,status,subtotal_cents,discount_cents,fee_cents,total_cents,
+          pricing,idempotency_key,payload_hash,paypal_order_id,capture_id,expires_at) VALUES(?,101,7,?,2050,50,30,2030,?,?,'oldhash',?,?,NOW(6))`,
+        [id, status, JSON.stringify({ retained: true }), id, `PAYPAL-${id}`, capture]);
+        await legacy.query(`INSERT INTO commerce_order_items(order_id,product_id,event_id,member_id,cart_item_id,cart_item_version,product_version,
+          quantity,unit_cents,snapshot) VALUES(?,101,101,101,51,3,1,2,1025,'{"name":"Original ticket"}')`, [id]);
+        await legacy.query("INSERT INTO commerce_reservations(order_id,product_id,quantity,state) VALUES(?,101,2,?)", [id, capture ? "consumed" : "active"]);
+      }
+      for (const table of tables) before[table] = (await legacy.query(`SELECT * FROM ${table}`))[0];
+    });
+    for (const table of tables) {
+      const columns = Object.keys(before[table][0]).map((key) => `\`${key}\``).join(",");
+      assert.deepEqual((await db.query(`SELECT ${columns} FROM ${table}`))[0], before[table], table);
+    }
+    assert.deepEqual((await db.query("SELECT DISTINCT payment_method FROM commerce_orders"))[0], [{ payment_method: "paypal" }]);
+  });
+
+  for (const upgrade of [false, "pre008"]) test(`typed product references and free terminal state enforce constraints (${upgrade || "fresh"})`, { skip: !mysqlEnabled }, async (t) => {
+    const { db } = await commerceDatabase(t, upgrade); await seedCommerce(db);
+    await db.query("INSERT INTO non_member_products(id,name,type,price,inventory,event_url,event_date) VALUES(101,'Public','Ticket',0,5,'first','2026-04-01')");
+    await db.query("INSERT INTO commerce_carts(id,account_id) VALUES(1,101)");
+    await db.query("INSERT INTO commerce_cart_items(cart_id,product_id,member_id,quantity,product_version) VALUES(1,101,101,1,1)");
+    await db.query("INSERT INTO commerce_cart_items(cart_id,non_member_product_id,quantity,product_version) VALUES(1,101,1,1)");
+    const order = `INSERT INTO commerce_orders(id,account_id,cart_version,status,payment_method,subtotal_cents,discount_cents,fee_cents,total_cents,
+      pricing,idempotency_key,payload_hash,expires_at) VALUES(?,101,0,?,?,0,0,0,0,'{}',?,'hash',NOW(6))`;
+    await db.query(order, ["free", "completed", "none", "free-key"]);
+    for (const [status, method] of [["paid", "none"], ["creating_payment", "none"], ["completed", "paypal"]]) {
+      await assert.rejects(db.query(order, ["bad", status, method, "bad-key"]));
+    }
+    await assert.rejects(db.query("UPDATE commerce_orders SET capture_id='FAKE' WHERE id='free'"));
+    await assert.rejects(db.query("UPDATE commerce_orders SET paypal_order_id='FAKE' WHERE id='free'"));
+    for (const refs of [[null, null, null], [101,101,101], [101,null,null], [null,101,101], [null,999,null]]) {
+      await assert.rejects(db.query("INSERT INTO commerce_cart_items(cart_id,product_id,non_member_product_id,member_id,quantity,product_version) VALUES(1,?,?,?,1,1)", refs));
+      await assert.rejects(db.query(`INSERT INTO commerce_order_items(order_id,product_id,non_member_product_id,member_id,event_id,
+        cart_item_id,cart_item_version,product_version,quantity,unit_cents,snapshot) VALUES('free',?,?,?,101,1,1,1,1,0,'{}')`, refs));
+    }
+    await db.query(`INSERT INTO commerce_order_items(order_id,non_member_product_id,event_id,cart_item_id,cart_item_version,product_version,quantity,unit_cents,snapshot)
+      VALUES('free',101,101,1,1,1,1,0,'{}')`);
+    await db.query("INSERT INTO commerce_reservations(order_id,product_id,quantity) VALUES('free',101,1)");
+    await db.query("INSERT INTO commerce_reservations(order_id,non_member_product_id,quantity) VALUES('free',101,1)");
+    for (const refs of [[101,null], [null,101], [101,101], [null,null], [null,999]]) {
+      await assert.rejects(db.query("INSERT INTO commerce_reservations(order_id,product_id,non_member_product_id,quantity) VALUES('free',?,?,1)", refs));
+    }
+    await assert.rejects(db.query("DELETE FROM member_products WHERE id=101"));
+    await assert.rejects(db.query("DELETE FROM non_member_products WHERE id=101"));
+  });
 
 test("optional-target migration recalculates existing drafts without changing product data", { skip: !mysqlEnabled }, async (t) => {
   const { db } = await commerceDatabase(t);

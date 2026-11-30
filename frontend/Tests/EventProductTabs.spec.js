@@ -71,6 +71,8 @@ for (const width of [390, 1440]) test(`Event Products lower borders remain above
   const card = section.getByRole("tablist").locator("..");
   for (const label of ["Member Products", "Non-Member Products"]) {
     await section.getByRole("tab", { name: label, exact: true }).click();
+    const selectedBackground = await section.getByRole("tab", { name: label, exact: true }).evaluate((node) => getComputedStyle(node).backgroundColor);
+    await expect(section.getByRole("tabpanel", { name: label, exact: true })).toHaveCSS("background-color", selectedBackground);
     await page.evaluate(() => window.scrollTo(0, document.documentElement.scrollHeight));
     const footer = await page.getByRole("contentinfo").boundingBox();
     for (const [name, element] of [["section", section], ["card", card]]) {

@@ -89,7 +89,7 @@ test("making a cart product incomplete leaves a readable, removable but unpurcha
   const cart = await store.cart(101);
   assert.equal(cart.lines[0].unit_cents, null);
   assert.match(cart.lines[0].issue, /no longer available/);
-  await assert.rejects(store.transaction(async (connection) => store.priceCart(connection, await store.account(connection, 101), "")), /no longer available/);
+  await assert.rejects(store.transaction(async (connection) => store.priceCart(connection, await store.buyer(connection, 101), "")), /no longer available/);
   assert.equal((await store.changeCart(101, "remove", { version: cart.version, itemId: cart.lines[0].id })).lines.length, 0);
 });
 

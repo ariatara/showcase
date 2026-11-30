@@ -13,14 +13,16 @@ export function commerceFailure(response, error) {
     ...(error.orderId ? { Result: { orderId: error.orderId } } : {}) });
 }
 
-export function authorizeCommerce(store, config, role = "Member") {
+export function authorizeCommerce(store, config, role = null) {
   return [
     (request, response, next) => request.cookies?.loginToken ? AuthenticateToken(request, response, next) :
-      response.status(401).json({ Status: false, Error: "Sign in to access member purchasing." }),
+      response.status(401).json({ Status: false, Error: "Sign in to access purchasing." }),
     async (request, response, next) => {
       try {
         if (!Number.isSafeInteger(request.principal?.id) || !request.principal.email) throw new CommerceError(401, "Sign in again.");
-        const account = await store.transaction((db) => store.account(db, request.principal.id, role));
+        request.memberClaim = Array.isArray(request.roles) && request.roles.includes("Member");
+        const account = await store.transaction((db) => role ? store.account(db, request.principal.id, role) :
+          store.buyer(db, request.principal.id, request.memberClaim));
         if (account.account_email !== request.principal.email) throw new CommerceError(401, "Account identity changed. Sign in again.");
         if (!["GET", "HEAD", "OPTIONS"].includes(request.method)) {
           const token = request.get("X-Commerce-CSRF");

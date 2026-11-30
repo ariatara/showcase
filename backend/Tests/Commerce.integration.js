@@ -30,3 +30,101 @@ test("owned multi-event cart enforces versions, eligibility and authoritative pr
   await db.query("UPDATE account_roles SET account_role='Non-member' WHERE account_email='one@example.invalid'");
   await assert.rejects(store.quote(101, ""), { status: 403 });
 });
+
+async function mixedStore(t) {
+  const fixture = await commerceDatabase(t); await seedCommerce(fixture.db);
+  await fixture.db.query(`INSERT INTO non_member_products(id,name,type,price,inventory,event_url,event_date,image_name)
+    VALUES(101,'Public first','Ticket',2.25,5,'first','2026-04-01','public.png'),
+    (102,'Public second','Ticket',0,5,'second','2026-04-02',NULL)`);
+  return { ...fixture, store: new CommerceStore(fixture.connect) };
+}
+
+test("mixed cart groups colliding product IDs independently, merges quantities and returns one full context", { skip: !mysqlEnabled }, async (t) => {
+  const { store } = await mixedStore(t);
+  let cart = await store.changeCart(101, "add", { productKind: "member", productId: 101, memberId: 101, quantity: 2, version: 0 });
+  cart = await store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 2, version: cart.version });
+  cart = await store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 1, version: cart.version });
+  assert.equal(cart.lines.length, 2); assert.equal(cart.cartCount, 5); assert.equal(cart.subtotal_cents, 2725);
+  const publicLine = cart.lines.find((line) => line.product_kind === "non-member");
+  assert.equal(publicLine.member_id, null); assert.equal(publicLine.product_id, null);
+  assert.equal(publicLine.non_member_product_id, 101); assert.equal(publicLine.image_name, "public.png");
+  assert.equal(publicLine.available, 5); assert.equal(publicLine.first_name, null);
+  const context = await store.context(101);
+  assert.deepEqual(context.cart, cart); assert.equal(context.cartCount, 5);
+  assert.equal(context.canPurchaseMemberProducts, true); assert.equal(context.members.length, 1);
+  assert.equal((await store.quote(101)).amounts.total, 2725);
+});
+
+test("any buyer can buy public products but member details are redacted after claim or current role loss", { skip: !mysqlEnabled }, async (t) => {
+  const { store, db } = await mixedStore(t);
+  let cart = await store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: 0 });
+  const protectedId = cart.lines[0].id;
+  for (const claim of [false, true]) {
+    if (claim) await db.query("DELETE FROM account_roles WHERE account_email='one@example.invalid'");
+    const context = await store.context(101, claim);
+    assert.equal(context.canPurchaseMemberProducts, false); assert.deepEqual(context.members, []);
+    const line = context.cart.lines[0];
+    for (const field of ["name", "image_name", "unit_cents", "available", "event_title", "event_url", "event_date", "first_name", "last_name", "target", "membership_category"]) {
+      assert.equal(line[field], null, field);
+    }
+    assert.ok(line.issue); assert.equal(context.cart.subtotal_cents, null);
+    await assert.rejects(store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: cart.version }, claim), { status: 403 });
+    await assert.rejects(store.quote(101, "", claim), { status: 403 });
+  }
+  cart = await store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 2, version: cart.version }, false);
+  cart = await store.changeCart(101, "remove", { itemId: protectedId, version: cart.version }, false);
+  assert.equal(cart.cartCount, 2); assert.equal(cart.subtotal_cents, 450);
+  assert.equal((await store.quote(101, "", false)).amounts.total, 450);
+});
+
+test("typed identity validation, aggregate recipient inventory and stale writes roll back", { skip: !mysqlEnabled }, async (t) => {
+  const { store, db } = await mixedStore(t);
+  await db.query(`INSERT INTO members(id,account_email,first_name,last_name,age_group,member_email,membership_category)
+    VALUES(103,'one@example.invalid','Other','Person','18-45','other@example.invalid','Senior')`);
+  for (const patch of [{ productKind: "unknown" }, { productKind: null }, { productKind: "non-member", memberId: 101 }, { productKind: "member", memberId: null }]) {
+    await assert.rejects(store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: 0, ...patch }), { status: 400 });
+  }
+  await db.query("UPDATE member_products SET target=NULL WHERE id=101");
+  let cart = await store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 3, version: 0 });
+  cart = await store.changeCart(101, "add", { productId: 101, memberId: 103, quantity: 2, version: cart.version });
+  await assert.rejects(store.changeCart(101, "update", { itemId: cart.lines[1].id, quantity: 3, version: cart.version }), { status: 409 });
+  assert.deepEqual(await store.cart(101), cart);
+  const races = await Promise.allSettled([1,2].map((quantity) => store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity, version: cart.version })));
+  assert.equal(races.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(races.find((result) => result.status === "rejected").reason.status, 409);
+  await db.query("UPDATE member_products SET target='Adult' WHERE id=101");
+  await assert.rejects(store.quote(101), { status: 409 });
+  cart = await store.cart(101);
+  assert.match(cart.lines.find((line) => line.member_id === 103).issue, /eligible/);
+});
+
+test("draft, retired and unpublished public products cannot be added and invalid lines remain removable", { skip: !mysqlEnabled }, async (t) => {
+  const { store, db } = await mixedStore(t);
+  const input = { productKind: "non-member", productId: 101, quantity: 1, version: 0 };
+  for (const change of ["UPDATE non_member_products SET active=FALSE WHERE id=101", "UPDATE non_member_products SET active=TRUE,price=NULL WHERE id=101",
+    "UPDATE non_member_products SET price=2.25 WHERE id=101;UPDATE events SET published=FALSE WHERE id=101"]) {
+    for (const sql of change.split(";")) await db.query(sql);
+    await assert.rejects(store.changeCart(101, "add", input), { status: 404 });
+  }
+  await db.query("UPDATE events SET published=TRUE WHERE id=101");
+  let cart = await store.changeCart(101, "add", input);
+  await db.query("UPDATE non_member_products SET price=NULL WHERE id=101");
+  cart = await store.cart(101);
+  assert.equal(cart.subtotal_cents, null); assert.ok(cart.lines[0].issue);
+  await assert.rejects(store.quote(101), { status: 409 });
+  assert.equal((await store.changeCart(101, "remove", { itemId: cart.lines[0].id, version: cart.version })).cartCount, 0);
+});
+
+test("mixed carts enforce the 50-line and 99-unit merge boundaries", { skip: !mysqlEnabled }, async (t) => {
+  const { store, db } = await mixedStore(t);
+  await db.query("UPDATE non_member_products SET inventory=1000 WHERE id=101");
+  let cart = await store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 99, version: 0 });
+  await assert.rejects(store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 1, version: cart.version }), { status: 400 });
+  await db.query("INSERT INTO non_member_products(id,name,type,price,inventory,event_url,event_date) VALUES ?",
+    [Array.from({ length: 49 }, (_, i) => [200+i, `Extra ${i}`, "Ticket", 1, 5, "first", "2026-04-01"])]);
+  await db.query("INSERT INTO commerce_cart_items(cart_id,non_member_product_id,quantity,product_version) VALUES ?",
+    [Array.from({ length: 49 }, (_, i) => [cart.id, 200+i, 1, 1])]);
+  await assert.rejects(store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: cart.version }), { status: 400 });
+  cart = await store.changeCart(101, "add", { productKind: "non-member", productId: 200, quantity: 1, version: cart.version });
+  assert.equal(cart.lines.length, 50); assert.equal(cart.cartCount, 149);
+});

@@ -29,8 +29,9 @@
   overflow-wrap: anywhere;
 }
 
-.tab:hover:not(:disabled) { background: #343a40; color: white; }
-.tab[aria-selected="true"] { background: #463126; color: #ffc49a; border-bottom-color: #ff985c; }
+.tab:hover:not(:disabled):not([aria-selected="true"]) { background: #343a40; color: white; }
+.tab[aria-selected="true"], .panel { background: #463126; }
+.tab[aria-selected="true"] { color: #ffc49a; border-bottom-color: #ff985c; }
 .tab:disabled { opacity: .6; cursor: not-allowed; }
 .tab:focus-visible, .panel:focus-visible { outline: 2px solid #ffbd96; outline-offset: -3px; }
 .panel { min-width: 0; padding: 16px; }

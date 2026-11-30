@@ -22,7 +22,7 @@ for (const access of ["guest", "nonmember"]) test(`${access} cannot see member p
   await expect(page.getByRole("heading", { name: "Guest ticket", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Member Products", exact: true })).toHaveCount(0);
   expect(state.catalogReads).toBe(0);
-  await expect(page.getByRole("button", { name: "Add to cart" })).toHaveCount(0);
+  if (access === "guest") await expect(page.getByRole("button", { name: "Add to cart" })).toHaveCount(0);
 });
 
 test("an existing multi-event member cart still reaches an authoritative confirmation", async ({ page }, testInfo) => {
@@ -36,7 +36,7 @@ test("an existing multi-event member cart still reaches an authoritative confirm
   await expectActionIcon(page.getByRole("button", { name: "Update", exact: true }).first(), "floppy");
   await expectActionIcon(page.getByRole("button", { name: "Remove", exact: true }).first(), "trash");
   await expectActionIcon(page.getByRole("link", { name: "Review checkout" }), "credit-card");
-  const headingContrast = await page.getByRole("heading", { name: "Your member cart" }).evaluate((heading) => {
+  const headingContrast = await page.getByRole("heading", { name: "Your shopping cart" }).evaluate((heading) => {
     const luminance = (rgb) => rgb.map((value) => value / 255).map((value) =>
       value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
       .reduce((sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index], 0);
@@ -46,7 +46,25 @@ test("an existing multi-event member cart still reaches an authoritative confirm
     const backgroundLight = luminance(background[3] === 0 ? [255, 255, 255] : background.slice(0, 3));
     return (Math.max(foregroundLight, backgroundLight) + 0.05) / (Math.min(foregroundLight, backgroundLight) + 0.05);
   });
+
   expect(headingContrast).toBeGreaterThanOrEqual(4.5);
+  const cartGeometry = await page.locator("main").evaluate((main) => {
+    const title = main.querySelector("h1").getBoundingClientRect();
+    const lines = [...main.querySelectorAll("article")];
+    const groups = lines.map((line) => line.closest("section"));
+    return {
+      leadingGap: groups[0].querySelector("h2").getBoundingClientRect().top - title.bottom,
+      groupGap: groups[1].querySelector("h2").getBoundingClientRect().top - lines[0].getBoundingClientRect().bottom,
+      heights: lines.map((line) => line.getBoundingClientRect().height),
+      padding: groups.map((group) => [getComputedStyle(group).paddingTop, getComputedStyle(group).paddingBottom]),
+    };
+  });
+  expect(cartGeometry.leadingGap).toBeGreaterThanOrEqual(0);
+  expect(cartGeometry.leadingGap).toBeLessThanOrEqual(40);
+  expect(cartGeometry.groupGap).toBeGreaterThanOrEqual(16);
+  expect(cartGeometry.groupGap).toBeLessThanOrEqual(40);
+  expect(cartGeometry.heights.every((height) => height <= 280)).toBe(true);
+  expect(cartGeometry.padding).toEqual([["0px", "0px"], ["0px", "0px"]]);
   await page.screenshot({ path: testInfo.outputPath("multi-event-cart.png"), fullPage: true });
   await page.getByRole("link", { name: "Review checkout" }).click();
   await expect(page.getByText("$30.25", { exact: true })).toHaveCount(2);
@@ -61,11 +79,160 @@ test("an existing multi-event member cart still reaches an authoritative confirm
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
 });
 
+test("mixed cart lines retain recipients, pictures and authoritative totals through edits", async ({ page }) => {
+    const state = await commerceFixture(page);
+    state.lines = [
+      { id: 1, product_kind: "member", product_id: 101, member_id: 101, name: "Member admission", image_name: "portrait.png",
+        event_title: "First event", event_url: "gallery_event", first_name: "Test", last_name: "Member", quantity: 2, unit_cents: 1025, issue: "" },
+      { id: 2, product_kind: "non-member", non_member_product_id: 101, product_id: null, member_id: null, name: "Guest admission",
+        image_name: "guest.png", event_title: "Second event", event_url: "second", quantity: 3, unit_cents: 500, issue: "" },
+    ];
+    await page.goto("/shoppingArea");
+    const member = page.getByRole("article").filter({ hasText: "Member admission" });
+    const guest = page.getByRole("article").filter({ hasText: "Guest admission" });
+    await expect(member.getByRole("img", { name: "Member admission" })).toBeVisible();
+    await expect(member).toContainText("For Test Member");
+    await expect(guest).toContainText("Non-Member product");
+    await expect(guest).not.toContainText("For Test Member");
+    await expect(page.getByRole("complementary", { name: "Cart summary" })).toContainText("$35.50");
+    await member.getByLabel("Quantity for Member admission").fill("1");
+    await member.getByRole("button", { name: "Update", exact: true }).click();
+    await expect(page.getByRole("complementary", { name: "Cart summary" })).toContainText("$25.25");
+    await guest.getByRole("button", { name: "Remove", exact: true }).click();
+    await expect(guest).toHaveCount(0);
+    await expect(page.getByRole("complementary", { name: "Cart summary" })).toContainText("$10.25");
+    expect(state.lines).toHaveLength(1);
+    await page.reload();
+    await expect(page.getByLabel("Quantity for Member admission")).toHaveValue("1");
+  });
+
+  test("cart loading and failed reads stay distinct from an empty cart and can retry", async ({ page }) => {
+    await commerceFixture(page);
+    let finish;
+    const gate = new Promise((resolve) => { finish = resolve; });
+    await page.route("http://localhost:3000/account/commerce/context", async (route) => {
+      await gate;
+      await route.fulfill({ status: 503, json: { Status: false, Error: "Cart temporarily unavailable." } });
+    });
+    await page.goto("/shoppingArea");
+    await expect(page.getByText(/Loading (?:cart|shopping)/)).toBeVisible();
+    await expect(page.getByText("Your cart is empty.")).toHaveCount(0);
+    finish();
+    await expect(page.getByRole("alert")).toContainText("Cart temporarily unavailable.");
+    await page.unroute("http://localhost:3000/account/commerce/context");
+    await page.getByRole("button", { name: /Retry|Reload cart/ }).click();
+    await expect(page.getByText("Your cart is empty.")).toBeVisible();
+  });
+
+  test("failed cart edits retain the acknowledged snapshot and pending orders block checkout", async ({ page }) => {
+    const state = await commerceFixture(page);
+    state.lines = [{ id: 1, product_kind: "member", product_id: 101, member_id: 101, name: "First ticket",
+      event_title: "First event", event_url: "gallery_event", first_name: "Test", last_name: "Member", quantity: 2, unit_cents: 1025, issue: "" }];
+    await page.route("http://localhost:3000/account/commerce/cart/items/1", (route) => route.fulfill({
+      status: 409, json: { Status: false, Error: "Stock changed. Review your cart." },
+    }));
+    await page.goto("/shoppingArea");
+    await page.getByLabel("Quantity for First ticket").fill("3");
+    await page.getByRole("button", { name: "Update", exact: true }).click();
+    await expect(page.getByRole("alert")).toContainText("Stock changed");
+    await expect(page.getByRole("complementary", { name: "Cart summary" })).toContainText("$20.50");
+    expect(state.lines[0].quantity).toBe(2);
+    const id = "11111111-1111-4111-8111-111111111111";
+    state.orders[id] = { id, status: "awaiting_approval", paymentMethod: "paypal", items: [], amounts: { subtotal: 2050, discount: 0, fee: 0, total: 2050 } };
+    await page.reload();
+    await expect(page.getByRole("link", { name: "Open pending order" })).toBeVisible();
+    await expect(page.getByRole("link", { name: "Review checkout" })).toHaveCount(0);
+  });
+
+  for (const width of [390, 768, 1280, 1440]) test(`cart drawer restores focus and keeps long lines usable at ${width}px`, async ({ page }, testInfo) => {
+    const state = await commerceFixture(page);
+    state.lines = Array.from({ length: 8 }, (_, index) => ({ id: index + 1, product_kind: "non-member", non_member_product_id: index + 1,
+      name: `Admission ${index + 1} ${"Long product description ".repeat(4)}`, image_name: index ? null : "portrait.png",
+      event_title: "First event", event_url: "gallery_event", quantity: 1, unit_cents: 500, issue: "" }));
+    await page.setViewportSize({ width, height: 850 });
+    await page.goto("/shoppingArea");
+    const open = page.getByRole("button", { name: /^Shopping cart,/ });
+    await open.click();
+    const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
+    await expect(drawer).toBeVisible();
+    const openCart = drawer.getByRole("button", { name: "Open Cart", exact: true });
+    await expect(openCart).toBeVisible();
+    await expect(openCart).toHaveCSS("background-color", "rgb(255, 180, 135)");
+    await expect(openCart).toHaveCSS("border-top-width", "1px");
+    await expect(openCart.locator(".bi-cart")).toHaveAttribute("aria-hidden", "true");
+    const icon = await openCart.locator(".bi-cart").boundingBox();
+    const label = await openCart.getByText("Open Cart", { exact: true }).boundingBox();
+    expect(icon.x + icon.width).toBeLessThanOrEqual(label.x);
+    const checkout = drawer.getByRole("link", { name: "Review checkout", exact: true });
+    await expect(checkout).toBeVisible();
+    const buttonBox = await openCart.boundingBox();
+    const checkoutBox = await checkout.boundingBox();
+    const summaryRight = await drawer.getByRole("complementary", { name: "Cart summary" }).evaluate((node) => {
+      const style = getComputedStyle(node);
+      return node.getBoundingClientRect().right - parseFloat(style.paddingRight) - parseFloat(style.borderRightWidth);
+    });
+    expect(Math.abs(buttonBox.x + buttonBox.width - summaryRight)).toBeLessThanOrEqual(1);
+    expect(checkoutBox.x + checkoutBox.width).toBeLessThanOrEqual(buttonBox.x);
+    expect(Math.abs(buttonBox.y + buttonBox.height / 2 - checkoutBox.y - checkoutBox.height / 2)).toBeLessThanOrEqual(1);
+    await expect(page.locator("body")).toHaveCSS("overflow", "hidden");
+    const firstLine = drawer.getByRole("article").first();
+    await expect(firstLine.locator("label")).toHaveText("Quantity");
+    await expect(firstLine.getByRole("spinbutton", { name: `Quantity for ${state.lines[0].name}`, exact: true })).toBeVisible();
+    const geometry = await drawer.evaluate((dialog) => {
+      const lines = [...dialog.querySelectorAll("article")];
+      const first = lines[0].getBoundingClientRect();
+      const group = lines[0].closest("section");
+      const heading = group.querySelector("h2").getBoundingClientRect();
+      return {
+        leadingGap: heading.top - dialog.querySelector(":scope > header").getBoundingClientRect().bottom,
+        rowHeight: first.height,
+        rowGap: lines[1].getBoundingClientRect().top - first.bottom,
+        textAlignment: getComputedStyle(lines[0].querySelector("h3")).textAlign,
+        groupPadding: [getComputedStyle(group).paddingTop, getComputedStyle(group).paddingBottom],
+      };
+    });
+    expect(geometry.leadingGap).toBeGreaterThanOrEqual(0);
+    expect(geometry.leadingGap).toBeLessThanOrEqual(32);
+    expect(geometry.rowHeight).toBeLessThanOrEqual(360);
+    expect(geometry.rowGap).toBeGreaterThanOrEqual(8);
+    expect(geometry.rowGap).toBeLessThanOrEqual(16);
+    expect(geometry.textAlignment).toBe("left");
+    expect(geometry.groupPadding).toEqual(["0px", "0px"]);
+    const close = drawer.getByRole("button", { name: "Close cart", exact: true });
+    await expect(close).toHaveText("");
+    await expect(close).toHaveAttribute("title", "Close cart");
+    await expect(close.locator(".bi-x-circle")).toBeVisible();
+    await expect(close).toHaveCSS("background-color", "rgb(255, 0, 0)");
+    await expect(close).toHaveCSS("color", "rgb(255, 255, 255)");
+    await close.focus();
+    await page.keyboard.press("Shift+Tab");
+    expect(await drawer.evaluate((dialog) => dialog.contains(document.activeElement))).toBe(true);
+    await page.keyboard.press("Tab");
+    await expect(close).toBeFocused();
+    expect(await drawer.evaluate((dialog) => dialog.scrollWidth <= dialog.clientWidth)).toBe(true);
+    await page.screenshot({ path: testInfo.outputPath(`cart-drawer-${width}.png`), fullPage: true });
+    await close.click();
+    await expect(drawer).toBeHidden();
+    await expect(open).toBeFocused();
+    await expect(page.locator("body")).not.toHaveCSS("overflow", "hidden");
+    await open.click();
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(open).toBeFocused();
+    await expect(page.locator("body")).not.toHaveCSS("overflow", "hidden");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await open.click();
+    await openCart.click();
+    await expect(drawer).toBeHidden();
+    await expect(page).toHaveURL(/\/shoppingArea$/);
+    await expect(page.locator("body")).not.toHaveCSS("overflow", "hidden");
+  });
 test("a pending return never displays payment success and can recover by refreshing status", async ({ page }) => {
   const state = await commerceFixture(page);
   const id = "11111111-1111-4111-8111-111111111111";
   state.captureStatus = "payment_pending";
-  state.orders[id] = { id, status: "awaiting_approval", amounts: { subtotal: 1000, discount: 0, fee: 0, total: 1000 }, items: [] };
+  state.orders[id] = { id, status: "awaiting_approval", paymentMethod: "paypal", amounts: { subtotal: 1000, discount: 0, fee: 0, total: 1000 }, items: [] };
   await page.goto(`/shoppingCheckout?order=${id}&action=return`);
   await expect(page.getByText("payment pending", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toHaveCount(0);
@@ -77,6 +244,8 @@ test("a pending return never displays payment success and can recover by refresh
 
 test("an expired stock or coupon quote blocks payment until explicitly reviewed again", async ({ page }) => {
   const state = await commerceFixture(page);
+  state.lines = [{ id: 1, product_kind: "member", product_id: 101, member_id: 101, name: "First ticket",
+    event_title: "First event", event_url: "gallery_event", first_name: "Test", last_name: "Member", quantity: 1, unit_cents: 1025, issue: "" }];
   state.quoteError = "Coupon expired. Review your cart.";
   await page.goto("/shoppingCheckout");
   await expect(page.getByRole("alert")).toContainText("Coupon expired");

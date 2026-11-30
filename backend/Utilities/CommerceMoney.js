@@ -36,12 +36,13 @@ export function totals(lines, coupon, settings) {
     subtotal += BigInt(integer(line.unit_cents, "Price", 0)) * BigInt(integer(line.quantity, "Quantity", 1, 99));
   }
   const rounded = (amount, points) => (amount * BigInt(integer(points, "Percentage", 0, 10000)) + 5000n) / 10000n;
+  if (coupon && !["percent", "fixed"].includes(coupon.kind)) throw new CommerceError(400, "Invalid coupon type.");
   let discount = coupon ? (coupon.kind === "percent" ? rounded(subtotal, coupon.amount) : BigInt(integer(coupon.amount, "Discount"))) : 0n;
   discount = discount > subtotal ? subtotal : discount;
-  const fee = settings.fee_enabled ? rounded(subtotal - discount, settings.fee_basis_points) +
-    BigInt(integer(settings.fee_fixed_cents, "Fixed fee", 0, 100000000)) : 0n;
+  const feePoints = settings.fee_enabled ? integer(settings.fee_basis_points, "Fee percentage", 0, 10000) : 0;
+  const fixedFee = settings.fee_enabled ? integer(settings.fee_fixed_cents, "Fixed fee", 0, 100000000) : 0;
+  const fee = subtotal > discount ? rounded(subtotal - discount, feePoints) + BigInt(fixedFee) : 0n;
   const total = subtotal - discount + fee;
-  if (total <= 0n) throw new CommerceError(400, "PayPal requires a positive payable total; free checkout is not supported.");
   return Object.fromEntries(Object.entries({ subtotal, discount, fee, total }).map(([key, value]) =>
     [key, integer(Number(value), "Order amount", 0)]));
 }

@@ -127,3 +127,25 @@ test("replaceMemberProducts rolls back a failed replacement and ignores client e
 test("replaceMemberProducts rejects a missing list before starting a transaction", async () => {
   await assert.rejects(replaceMemberProducts({}, "fair", null), /list/i);
 });
+
+test("both catalog editors reject reducing or clearing actively reserved inventory", async () => {
+  for (const member of [false, true]) for (const inventory of [null, 1]) {
+    let rolledBack = false;
+    const db = {
+      async beginTransaction() { return true; },
+      async query(sql) {
+        if (sql.includes("FROM events")) return [[{ id: 1, products_version: 1, non_member_products_version: 1 }]];
+        if (sql.includes("FROM commerce_reservations")) {
+          assert.ok(sql.includes(member ? "WHERE product_id" : "WHERE non_member_product_id"));
+          return [[{ quantity: 2 }]];
+        }
+        return [[{ id: 101, version: 1 }]];
+      },
+      async commit() { assert.fail("Must roll back reserved inventory reduction"); },
+      async rollback() { rolledBack = true; },
+    };
+    const replace = member ? replaceMemberProducts : replaceNonMemberProducts;
+    await assert.rejects(replace(db, "first", [{ productId: 101, version: 1, productInventory: inventory }], 1, { allowPartial: true }), /reserved units/);
+    assert.equal(rolledBack, true);
+  }
+});

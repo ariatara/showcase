@@ -1,9 +1,10 @@
 import ActionLabel from "../ActionLabel";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import PropTypes from "prop-types";
 import { commerceRequest, paypalRedirect, usd, useCommerceContext } from "../../Utilities/CommerceApi";
 import styles from "../../../css/Commerce.module.css";
+import cartStyles from "../../../css/ShoppingCart.module.css";
 
 export function OrderTotals({ amounts }) {
   return <dl className={styles.totals}>
@@ -14,17 +15,20 @@ export function OrderTotals({ amounts }) {
   </dl>;
 }
 OrderTotals.propTypes = { amounts: PropTypes.object.isRequired };
-const finalStates = ["paid", "cancelled", "expired", "failed", "refunded", "reversed"];
+const finalStates = ["completed", "paid", "cancelled", "expired", "failed", "refunded", "reversed"];
 
 export default function OrderConfirmation({ id, action }) {
   const context = useCommerceContext(), [order, setOrder] = useState(), [error, setError] = useState(""), [busy, setBusy] = useState(true);
+  const activeRequest = useRef();
+  const { refresh } = context;
   useEffect(() => {
     const controller = new AbortController();
+    activeRequest.current = controller;
     const load = async () => {
       setBusy(true); setOrder(undefined); setError("");
       try {
         let current = await commerceRequest(`/account/commerce/orders/${encodeURIComponent(id)}`, { signal: controller.signal });
-        if (!finalStates.includes(current.status) && ["return", "cancel"].includes(action)) {
+        if (current.paymentMethod === "paypal" && !finalStates.includes(current.status) && ["return", "cancel"].includes(action)) {
           current = await commerceRequest(`/account/commerce/orders/${encodeURIComponent(id)}/${action === "cancel" ? "cancel" : "capture"}`,
             { method: "POST", csrf: context.csrf, signal: controller.signal });
         }
@@ -33,35 +37,59 @@ export default function OrderConfirmation({ id, action }) {
       finally { if (!controller.signal.aborted) setBusy(false); }
     };
     load();
-    return () => controller.abort();
+    return () => { controller.abort(); activeRequest.current?.abort(); };
   }, [id, action, context.csrf]);
+  useEffect(() => {
+    if (order && finalStates.includes(order.status)) void refresh();
+  }, [order, refresh]);
   const update = async (operation) => {
+    if (busy || (operation && order?.paymentMethod !== "paypal")) return;
+    const controller = new AbortController(); activeRequest.current = controller;
     setBusy(true); setError("");
     try {
-      setOrder(await commerceRequest(`/account/commerce/orders/${encodeURIComponent(id)}${operation ? "/" + operation : ""}`,
-        operation ? { method: "POST", csrf: context.csrf } : {}));
+      const current = await commerceRequest(`/account/commerce/orders/${encodeURIComponent(id)}${operation ? "/" + operation : ""}`,
+        { ...(operation ? { method: "POST", csrf: context.csrf } : {}), signal: controller.signal });
+      if (!controller.signal.aborted) setOrder(current);
     } catch (failure) {
-      setError(failure.message);
-      if ([401, 403].includes(failure.status)) setOrder(undefined);
-    } finally { setBusy(false); }
+      if (!controller.signal.aborted) {
+        setError(failure.message);
+        if ([401, 403].includes(failure.status)) { setOrder(undefined); void refresh(); }
+      }
+    } finally { if (!controller.signal.aborted) setBusy(false); }
   };
   const resume = () => {
+    if (order?.paymentMethod !== "paypal" || !context.paymentsEnabled || busy) return;
     try { window.location.assign(paypalRedirect(order.approvalUrl)); } catch (failure) { setError(failure.message); }
   };
+  const freeComplete = order?.status === "completed" && order.paymentMethod === "none";
+  const paidComplete = order?.status === "paid" && order.paymentMethod === "paypal";
   return <section className={styles.panel}>
-    <h1>{order?.status === "paid" ? "Payment confirmed" : "Order status"}</h1>
-    <p>Order: {id}</p>
-    {busy && <p role="status">Checking payment...</p>}
+    <h1>{freeComplete ? "Order confirmed" : paidComplete ? "Payment confirmed" : "Order status"}</h1>
+    <p>Order: {order?.id || id}</p>
+    {freeComplete && <p>No payment required</p>}
+    {busy && <p role="status">Checking order...</p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {order && <><p>Status: <strong>{order.status.replaceAll("_", " ")}</strong></p>
-      {!finalStates.includes(order.status) && <p>Payment is not yet confirmed. Do not start another payment while this order is being checked.</p>}
-      {order.items.map((item, index) => <p key={index}>{item.eventTitle}: {item.name} / {item.memberName} / {item.quantity} at {usd(item.unit_cents)}</p>)}
+      {!finalStates.includes(order.status) && <p>{order.paymentMethod === "none"
+        ? "Your order is not yet confirmed. Refresh its status before starting another order."
+        : "Payment is not yet confirmed. Do not start another payment while this order is being checked."}</p>}
+      {order.items.map((item, index) => {
+        const member = item.product_kind !== "non-member" && item.productKind !== "non-member";
+        return <div className={cartStyles.checkoutLine} key={item.id || index}>
+          <strong>{item.eventTitle}: {item.name}</strong>
+          <p>{member ? "Member product" : "Non-Member product"}</p>
+          {member && <p>{item.memberName ? `For ${item.memberName}` : "Recipient unavailable"}</p>}
+          <p>Quantity {item.quantity} at {Number.isSafeInteger(item.unit_cents) && item.unit_cents >= 0 ? usd(item.unit_cents) : "Price unavailable"}</p>
+        </div>;
+      })}
       <OrderTotals amounts={order.amounts} />
       {order.coupon && <p>Coupon: {order.coupon}</p>}
-      {order.status === "awaiting_approval" && order.approvalUrl && <button disabled={busy} onClick={resume}><ActionLabel action="checkout">Continue to PayPal</ActionLabel></button>}
-      {order.status === "awaiting_approval" && <button disabled={busy} onClick={() => update("cancel")}><ActionLabel action="cancel">Cancel checkout</ActionLabel></button>}
+      {order.paymentMethod === "paypal" && order.status === "awaiting_approval" && order.approvalUrl && <button disabled={busy || !context.paymentsEnabled} onClick={resume}>
+        <ActionLabel action="checkout">Continue to PayPal</ActionLabel>
+      </button>}
+      {order.paymentMethod === "paypal" && order.status === "awaiting_approval" && <button disabled={busy} onClick={() => update("cancel")}><ActionLabel action="cancel">Cancel checkout</ActionLabel></button>}
     </>}
-    <button disabled={busy} onClick={() => update(order && !finalStates.includes(order.status) ? "capture" : "")}><ActionLabel action="refresh">Refresh order status</ActionLabel></button>
+    <button disabled={busy} onClick={() => update(order?.paymentMethod === "paypal" && !finalStates.includes(order.status) ? "capture" : "")}><ActionLabel action="refresh">Refresh order status</ActionLabel></button>
     <Link to="/shoppingArea"><ActionLabel action="previous">Back to cart</ActionLabel></Link>
   </section>;
 }

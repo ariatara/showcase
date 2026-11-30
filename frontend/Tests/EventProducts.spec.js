@@ -29,7 +29,7 @@ for (const viewTemplate of ["signature", "classic", "festive"]) {
     await expect(panel.getByRole("spinbutton")).toHaveCount(1);
     await expect(panel.getByRole("img", { name: "Guest ticket", exact: true })).toHaveAttribute("src", "http://localhost:3000/Uploads/guest.png");
     await expect(section.getByRole("combobox")).toHaveCount(0);
-    await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toHaveCount(0);
+    await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toHaveCount(access === "guest" ? 0 : 1);
     await expect(section.getByText(/available|Adult|Sold out/)).toHaveCount(0);
     if (access === "member") {
       await member.click();
@@ -96,6 +96,11 @@ for (const width of [390, 768, 1440]) test(`Event Products pictures come first a
     await section.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
     const panel = section.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
     await expect(panel.getByRole("spinbutton")).toBeVisible();
+    const selectedTab = section.getByRole("tab", { name: `${audience} Products`, exact: true });
+    const selectedBackground = await selectedTab.evaluate((node) => getComputedStyle(node).backgroundColor);
+    await expect(panel).toHaveCSS("background-color", selectedBackground);
+    await selectedTab.hover();
+    await expect(selectedTab).toHaveCSS("background-color", selectedBackground);
     const baselines = await panel.getByRole("article").evaluate((node) => ["h3", "p"].map((selector) => {
       const marker = document.createElement("span");
       marker.style.cssText = "display:inline-block;width:0;height:0;vertical-align:baseline";
@@ -129,7 +134,33 @@ for (const width of [390, 768, 1440]) test(`Event Products pictures come first a
     }
     else expect(picture.y + picture.height).toBeLessThanOrEqual(name.y);
     expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
+    const purchase = panel.getByRole("group", { name: /^Purchase / });
+    const add = purchase.getByRole("button", { name: "Add to cart", exact: true });
+    const expectRightAligned = async () => {
+      const [row, button] = await Promise.all([purchase.boundingBox(), add.boundingBox()]);
+      expect(Math.abs(button.x + button.width - row.x - row.width)).toBeLessThanOrEqual(1);
+    };
+    await expectRightAligned();
+    await add.click();
+    await expect(purchase.getByRole("status")).toContainText("Added to your cart.");
+    await expectRightAligned();
+    const openCart = purchase.getByRole("button", { name: "Open Cart", exact: true });
+    await expect(openCart).toBeVisible();
+    await expect(openCart).toHaveCSS("border-top-width", "1px");
+    await expect(openCart).toHaveCSS("background-color", "rgb(255, 180, 135)");
+    await expect(openCart.locator(".bi-cart")).toHaveAttribute("aria-hidden", "true");
+    const iconBox = await openCart.locator(".bi-cart").boundingBox();
+    const labelBox = await openCart.getByText("Open Cart", { exact: true }).boundingBox();
+    expect(iconBox.x + iconBox.width).toBeLessThanOrEqual(labelBox.x);
+    expect(await panel.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
     await panel.screenshot({ path: test.info().outputPath(`${audience.toLowerCase()}-products-${width}.png`) });
+    await openCart.focus();
+    await openCart.press("Enter");
+    const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
+    await expect(drawer).toBeVisible();
+    await page.keyboard.press("Escape");
+    await expect(drawer).toBeHidden();
+    await expect(openCart).toBeFocused();
   }
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });
@@ -152,4 +183,37 @@ test("missing and broken product pictures keep both catalogs readable", async ({
     await expect(panel.getByRole("heading", { level: 3 })).toHaveCount(3);
     await panel.getByLabel("Count for Ticket 3", { exact: true }).fill("2");
   }
+});
+
+test("member purchase chooses among eligible people and preserves a rejected quantity", async ({ page }) => {
+  const state = await commerceFixture(page);
+  state.members.push({ id: 102, first_name: "Second", last_name: "Person", membership_category: "Adult" });
+  await page.goto("/events/gallery_event");
+  const section = page.getByRole("region", { name: "Event Products", exact: true });
+  await section.getByLabel("Count for First ticket").fill("2");
+  await section.getByRole("button", { name: "Add to cart", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Choose a member for First ticket", exact: true });
+  await expect(dialog).toBeVisible();
+  await expect(dialog.getByRole("button", { name: "Add to cart", exact: true })).toBeDisabled();
+  await dialog.getByRole("combobox").selectOption("102");
+  state.mutationError = "Stock changed. Review your cart.";
+  await dialog.getByRole("button", { name: "Add to cart", exact: true }).click();
+  await expect(dialog.getByRole("alert")).toContainText("Stock changed");
+  await expect(section.getByLabel("Count for First ticket")).toHaveValue("2");
+  state.mutationError = "";
+  await dialog.getByRole("button", { name: "Add to cart", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Shopping cart, 2 items", exact: true })).toBeVisible();
+  expect(state.lines[0].member_id).toBe(102);
+});
+
+test("member purchase without eligible people is blocked without blocking public products", async ({ page }) => {
+  const state = await commerceFixture(page);
+  state.members = [];
+  await page.goto("/events/gallery_event");
+  const section = page.getByRole("region", { name: "Event Products", exact: true });
+  await expect(section.getByText("Register an eligible member in your account to add this product.")).toBeVisible();
+  await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toBeDisabled();
+  await section.getByRole("tab", { name: "Non-Member Products", exact: true }).click();
+  await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toBeEnabled();
 });

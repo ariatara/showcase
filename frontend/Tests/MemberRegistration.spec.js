@@ -14,6 +14,10 @@ async function fixture(page, { admin = true, existingMemberRole = false, dashboa
   await page.route(/^https:\/\/(?:fonts\.(?:googleapis|gstatic)\.com|use\.fontawesome\.com)\//, (route) => route.abort());
   await page.route("http://localhost:3000/**", async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname), method = route.request().method();
+    if (path === "/account/commerce/context") return route.fulfill({ json: { Status: true, Result: {
+      accountId: 101, members: [], canPurchaseMemberProducts: false, csrf: "test-csrf", paymentsEnabled: false,
+      cart: { version: 0, lines: [], subtotal_cents: 0 }, cartCount: 0,
+    } } });
     if (["POST", "PUT", "DELETE"].includes(method)) {
       const body = method === "DELETE" ? null : route.request().postDataJSON(); state.writes.push({ path, body });
       if (state.gate) await state.gate;

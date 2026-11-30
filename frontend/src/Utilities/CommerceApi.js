@@ -5,7 +5,7 @@ import { ServerLocation } from "./Locations.js";
 export const CommerceContext = createContext(null);
 export function useCommerceContext() {
   const value = useContext(CommerceContext);
-  if (!value) throw new Error("Member purchasing context is required.");
+  if (!value) throw new Error("Shopping cart context is required.");
   return value;
 }
 export async function commerceRequest(path, { method = "GET", body, csrf, signal } = {}, client = Axios) {

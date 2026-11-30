@@ -108,7 +108,7 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
     }
     if (path.startsWith("/user/events/") && path.endsWith("/non-member-products")) {
       return route.fulfill({ json: { Status: true, Result: { products: state.nonMemberProducts.map((product) => ({
-        id: product.id, name: product.name, image_name: product.image_name,
+        id: product.id, name: product.name, image_name: product.image_name, available: product.inventory,
         unit_cents: Math.round(Number(product.price) * 100), event_date: product.event_date,
       })), next: null } } });
     }

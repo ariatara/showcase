@@ -6,8 +6,16 @@ import { dismissPopup } from "./PopupAssertions.js";
 const token = (name, expiry = Math.floor(Date.now() / 1000) + 3600) =>
   `header.${Buffer.from(JSON.stringify({ first_name: name, exp: expiry })).toString("base64url")}.signature`;
 
-for (const width of [390, 1280, 1440]) test(`shopping cart appears before the JWT first name and person icon at ${width}px`, async ({ page, context, baseURL }) => {
+async function headerFixture(page) {
   await galleryFixture(page);
+  await page.route("http://localhost:3000/account/commerce/context", (route) => route.fulfill({ json: { Status: true, Result: {
+    accountId: 101, members: [], canPurchaseMemberProducts: false, csrf: "test-csrf", paymentsEnabled: false,
+    cart: { version: 0, lines: [], subtotal_cents: 0 }, cartCount: 0,
+  } } }));
+}
+
+for (const width of [390, 1280, 1440]) test(`shopping cart appears before the JWT first name and person icon at ${width}px`, async ({ page, context, baseURL }) => {
+  await headerFixture(page);
   await context.addCookies([{ name: "loginToken", value: token("Alex"), url: baseURL }]);
   await page.setViewportSize({ width, height: 950 });
   await page.goto("/login");
@@ -24,7 +32,7 @@ for (const width of [390, 1280, 1440]) test(`shopping cart appears before the JW
   const firstNameBox = await firstName.boundingBox(), logoutBox = await logout.boundingBox();
   expect(logoutBox.x - (firstNameBox.x + firstNameBox.width)).toBeGreaterThanOrEqual(16);
   expect(logoutBox.x + logoutBox.width).toBeLessThanOrEqual(width);
-  const cart = nav.getByRole("link", { name: "View cart", exact: true });
+  const cart = nav.getByRole("button", { name: "Shopping cart, 0 items", exact: true });
   await expect(cart).toBeVisible();
   await expect(logout).toBeVisible();
   const nameBox = await identity.boundingBox(), cartBox = await cart.boundingBox();
@@ -53,14 +61,14 @@ for (const width of [390, 1280, 1440]) test(`shopping cart appears before the JW
 });
 
 test("header identity changes on sign-in navigation and disappears when the cookie is cleared", async ({ page, context, baseURL }) => {
-  await galleryFixture(page);
+  await headerFixture(page);
   await page.route("http://localhost:3000/user", async (route) => {
     await context.addCookies([{ name: "loginToken", value: token("Alex"), url: baseURL }]);
     await route.fulfill({ json: { login_status: true, account_roles: ["Member"], login_expiry: Math.floor(Date.now() / 1000) + 3600 } });
   });
   await page.goto("/login?returnTo=%2Fevents%2Fgallery_event");
   const nav = page.getByRole("navigation");
-  const cart = nav.getByRole("link", { name: "View cart", exact: true });
+  const cart = nav.getByRole("button", { name: "Shopping cart, 0 items", exact: true });
   await expect(cart).toHaveCount(0);
   await expect(nav.getByLabel("Signed in as Alex", { exact: true })).toHaveCount(0);
   await expect(nav.getByRole("button", { name: "Logout", exact: true })).toHaveCount(0);
@@ -79,7 +87,7 @@ test("header identity changes on sign-in navigation and disappears when the cook
 });
 
 for (const failureStatus of [200, 503]) test(`header logout handles a ${failureStatus} failure and clears the session only after success`, async ({ page, context, baseURL }) => {
-  await galleryFixture(page);
+  await headerFixture(page);
   await context.addCookies([{ name: "loginToken", value: token("Alex"), url: baseURL }]);
   let attempts = 0, finishLogout;
   const pending = new Promise((resolve) => { finishLogout = resolve; });
@@ -98,7 +106,7 @@ for (const failureStatus of [200, 503]) test(`header logout handles a ${failureS
   await dismissPopup(page, "Logout unavailable. Please retry.");
   await expect(logout).toBeEnabled();
   await expect(nav.getByLabel("Signed in as Alex", { exact: true })).toBeVisible();
-  await expect(nav.getByRole("link", { name: "View cart", exact: true })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "Shopping cart, 0 items", exact: true })).toBeVisible();
   expect(await page.evaluate(() => sessionStorage.getItem("loginSession"))).toBe("active-session");
   expect((await context.cookies()).some((cookie) => cookie.name === "loginToken")).toBe(true);
   await logout.click();
@@ -108,13 +116,13 @@ for (const failureStatus of [200, 503]) test(`header logout handles a ${failureS
   await expect(page).toHaveURL(`${baseURL}/`);
   await expect(logout).toHaveCount(0);
   await expect(nav.getByLabel("Signed in as Alex", { exact: true })).toHaveCount(0);
-  await expect(nav.getByRole("link", { name: "View cart", exact: true })).toHaveCount(0);
+  await expect(nav.getByRole("button", { name: /^Shopping cart/ })).toHaveCount(0);
   expect(await page.evaluate(() => sessionStorage.getItem("loginSession"))).toBeNull();
   expect((await context.cookies()).some((cookie) => cookie.name === "loginToken")).toBe(false);
 });
 
 test("header hides expired or malformed tokens without breaking navigation", async ({ page, context, baseURL }) => {
-  await galleryFixture(page);
+  await headerFixture(page);
   const errors = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.clock.install();
@@ -125,10 +133,10 @@ test("header hides expired or malformed tokens without breaking navigation", asy
   await page.clock.fastForward(61000);
   await expect(identity).toHaveCount(0);
   await expect(page.getByRole("navigation").getByRole("button", { name: "Logout", exact: true })).toHaveCount(0);
-  await expect(page.getByRole("navigation").getByRole("link", { name: "View cart", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("navigation").getByRole("button", { name: /^Shopping cart/ })).toHaveCount(0);
   await context.addCookies([{ name: "loginToken", value: "malformed", url: baseURL }]);
   await page.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(identity).toHaveCount(0);
-  await expect(page.getByRole("navigation").getByRole("link", { name: "View cart", exact: true })).toHaveCount(0);
+  await expect(page.getByRole("navigation").getByRole("button", { name: /^Shopping cart/ })).toHaveCount(0);
   expect(errors).toEqual([]);
 });

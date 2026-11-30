@@ -27,20 +27,22 @@ export async function commerceDatabase(t, upgrade = false, beforeCommerce) {
   await db.changeUser({ database });
   if (upgrade) {
     await runSql(db, "./Fixtures/EventsBeforePartialSave.mysql.sql", database);
-    if (upgrade === "current") await runSql(db, "../../datastore/Migrations/001_events_partial_save.mysql.sql", database);
+    if (upgrade === "current" || upgrade === "pre008") await runSql(db, "../../datastore/Migrations/001_events_partial_save.mysql.sql", database);
   }
   await runSql(db, upgrade ? "./Fixtures/BackendBeforeCommerce.mysql.sql" : "../../datastore/Schema/BackendSchema.mysql.sql", database);
   if (upgrade) {
-    if (upgrade !== "current") await runSql(db, "../../datastore/Migrations/001_events_partial_save.mysql.sql", database);
+    if (upgrade !== "current" && upgrade !== "pre008") await runSql(db, "../../datastore/Migrations/001_events_partial_save.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/002_event_templates.mysql.sql", database);
   }
-  if (beforeCommerce) await beforeCommerce(db);
+  if (beforeCommerce && upgrade !== "pre008") await beforeCommerce(db);
   if (upgrade) {
     await runSql(db, "../../datastore/Migrations/003_event_commerce.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/004_non_member_product_editing.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/005_partial_product_save.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/006_free_product_prices.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/007_optional_member_product_targets.mysql.sql", database);
+    if (upgrade === "pre008" && beforeCommerce) await beforeCommerce(db);
+    await runSql(db, "../../datastore/Migrations/008_event_product_cart.mysql.sql", database);
   }
   const connect = () => MySQL.createConnection({ ...options, database });
   return { db, connect };

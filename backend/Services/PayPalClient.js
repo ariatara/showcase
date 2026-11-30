@@ -1,7 +1,9 @@
-import { cents, dollars, CommerceError } from "../Utilities/CommerceMoney.js";
+import { cents, dollars, integer, CommerceError } from "../Utilities/CommerceMoney.js";
 import { hash } from "../Utilities/CommerceStore.js";
+import { productReference } from "../Utilities/ProductCommerce.js";
 
 export function verifyOrder(provider, order, merchantId) {
+  integer(order.total_cents, "PayPal total", 1);
   const unit = provider?.purchase_units?.[0];
   if (provider?.id !== order.paypal_order_id ||
       provider.purchase_units?.length !== 1 || unit.reference_id !== order.id || unit.custom_id !== order.id ||
@@ -67,13 +69,16 @@ export class PayPalClient {
   }
 
   async create(order) {
+    integer(order.total_cents, "PayPal total", 1);
     const money = (value) => ({ currency_code: "USD", value: dollars(Number(value)) });
     const data = await this.request("/v2/checkout/orders", "POST", {
       intent: "CAPTURE",
       purchase_units: [{ reference_id: order.id, custom_id: order.id, invoice_id: order.id,
         payee: { merchant_id: this.config.merchantId },
         ...(order.items?.length ? { items: order.items.map((item) => ({
-          name: [...item.snapshot.name].slice(0, 127).join(""), sku: String(item.product_id),
+          name: [...item.snapshot.name].slice(0, 127).join(""),
+          // A pending legacy create retry must retain its original provider payload.
+          sku: item.product_id != null && item.snapshot.product_kind == null ? String(item.product_id) : productReference(item).key,
           quantity: String(item.quantity), unit_amount: money(item.unit_cents),
         })) } : {}),
         amount: { ...money(order.total_cents), breakdown: { item_total: money(order.subtotal_cents),
@@ -103,6 +108,7 @@ export class PayPalClient {
   }
 
   capture(order) {
+    integer(order.total_cents, "PayPal total", 1);
     if (!order.paypal_order_id) throw new CommerceError(409, "Payment creation is still being reconciled.");
     return this.request(`/v2/checkout/orders/${encodeURIComponent(order.paypal_order_id)}/capture`, "POST", {},
       hash(["capture", order.id]).slice(0, 32));

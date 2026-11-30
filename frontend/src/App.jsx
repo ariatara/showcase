@@ -47,12 +47,16 @@ import AddProductType from "./Components/AdminAccess/AddProductType";
 import EditProductType from "./Components/AdminAccess/EditProductType";
 import CommerceSettings from "./Components/AdminAccess/CommerceSettings";
 import PopupProvider from "./Components/PopupProvider";
+import CommerceProvider from "./Components/CommerceProvider";
+import CartDrawer from "./Components/UserAccess/CartDrawer";
 
 function App() {
   return (
     <BrowserRouter>
       <PopupProvider>
+      <CommerceProvider>
       <NavigationBar />
+      <CartDrawer />
       <Routes>
         <Route path="/" element={<AccountLogin />}></Route>
         <Route path="/login" element={<AccountLogin />}></Route>
@@ -126,6 +130,7 @@ function App() {
         </Route>
       </Routes>
       <FooterBar />
+      </CommerceProvider>
       </PopupProvider>
     </BrowserRouter>
   );
