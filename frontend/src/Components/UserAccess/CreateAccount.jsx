@@ -4,6 +4,7 @@ import { Link } from "react-router-dom";
 import Axios from "axios";
 import loginStyle from "../../../css/Login.module.css";
 import Popup from "../Popup";
+import { useDraggablePanel } from "../../Utilities/useDraggablePanel";
 
 const CreateAccount = () => {
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -11,6 +12,7 @@ const CreateAccount = () => {
   const [created, setCreated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const passwordNotificationRef = useRef(null);
+  const { isDragging, dragProps } = useDraggablePanel();
 
   const [account, setAccount] = useState({
     first_name: "",
@@ -47,10 +49,10 @@ const CreateAccount = () => {
 
   return (
     <main className={`${loginStyle.registrationPage} d-flex justify-content-center align-items-center`}>
-      <div className={`${loginStyle.loginForm} ${loginStyle.registrationForm} p-4 p-sm-5 rounded-5 border text-orangered`}>
-        {error && <div className="text-warning" role="alert">{error}</div>}
-        <h3>Create Account</h3>
-        {created ? <p role="status" className="text-white">
+      <div {...dragProps} className={`${loginStyle.loginForm} ${loginStyle.registrationForm} ${loginStyle.draggableForm} ${isDragging ? loginStyle.dragging : ""} p-4 p-sm-5 rounded-5 border text-orangered`}>
+        {error && <div className="text-warning" role="alert" data-no-drag>{error}</div>}
+        <h3><span data-no-drag>Create Account</span></h3>
+        {created ? <p role="status" className="text-white" data-no-drag>
           Account created successfully. <Link to="/login" className={loginStyle.loginLink}>Sign in here.</Link>
         </p> : <form className="row g-3" onSubmit={handleSubmit}>
           <div className="col-12">

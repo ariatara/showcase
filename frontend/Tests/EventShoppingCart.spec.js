@@ -32,6 +32,7 @@ test("non-member buyers can add public products but guests must sign in", async 
   await page.goto("/events/gallery_event");
   const section = page.getByRole("region", { name: "Event Products", exact: true });
   await expect(section.getByRole("tab", { name: "Member Products", exact: true })).toHaveCount(0);
+  await section.getByLabel("Count for Guest ticket", { exact: true }).fill("1");
   await section.getByRole("button", { name: "Add to cart", exact: true }).click();
   await expect(page.getByRole("button", { name: "Shopping cart, 1 item", exact: true })).toBeVisible();
   state.access = "guest";
@@ -47,8 +48,10 @@ test("one in-flight addition cannot be submitted twice and a failed write is not
   state.mutationGate = new Promise((resolve) => { release = resolve; });
   await page.goto("/events/gallery_event");
   const section = page.getByRole("region", { name: "Event Products", exact: true });
+  await section.getByLabel("Count for Guest ticket", { exact: true }).fill("1");
   await section.getByRole("button", { name: "Add to cart", exact: true }).click();
   await expect(section.getByRole("button", { name: "Updating cart...", exact: true })).toBeDisabled();
+  await section.getByRole("button", { name: "Updating cart...", exact: true }).evaluate((button) => button.click());
   await expect.poll(() => state.writes.length).toBe(1);
   state.mutationError = "Cart temporarily unavailable."; state.mutationStatus = 503;
   release();
@@ -127,6 +130,7 @@ test("session expiry closes the drawer and clears visible quantities without del
   const state = await commerceFixture(page, { access: "nonmember" });
   await context.addCookies([{ name: "loginToken", value: commerceToken({ exp: Math.floor(now / 1000) + 60 }), url: baseURL }]);
   await page.goto("/events/gallery_event");
+  await page.getByLabel("Count for Guest ticket", { exact: true }).fill("1");
   await page.getByRole("region", { name: "Event Products", exact: true }).getByRole("button", { name: "Add to cart", exact: true }).click();
   await page.getByRole("button", { name: "Shopping cart, 1 item", exact: true }).click();
   await expect(page.getByRole("dialog", { name: "Shopping cart", exact: true })).toBeVisible();
@@ -140,20 +144,33 @@ test("session expiry closes the drawer and clears visible quantities without del
 test("a verified login in another tab replaces the previous account's cart and identity", async ({ page, context, baseURL }) => {
   const first = await commerceFixture(page, { access: "nonmember" });
   await page.goto("/events/gallery_event");
+  await page.getByLabel("Count for Guest ticket", { exact: true }).fill("1");
   await page.getByRole("region", { name: "Event Products", exact: true }).getByRole("button", { name: "Add to cart", exact: true }).click();
   await expect(page.getByRole("button", { name: "Shopping cart, 1 item", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Shopping cart, 1 item", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Shopping cart", exact: true }).getByText("Non-member product for Test Buyer", { exact: true })).toBeVisible();
+  await page.keyboard.press("Escape");
   const other = await context.newPage();
   const second = await commerceFixture(other, { access: "nonmember" });
   second.lines = first.lines; second.version = first.version;
   await other.goto("/events/gallery_event");
   await expect(other.getByRole("button", { name: "Shopping cart, 1 item", exact: true })).toBeVisible();
+  await page.getByLabel("Count for Guest ticket", { exact: true }).fill("3");
   first.accountId = second.accountId = 202;
+  first.buyerName = second.buyerName = "Next Buyer";
   first.lines = second.lines = []; first.version = second.version = 0;
   await context.addCookies([{ name: "loginToken", value: commerceToken({ first_name: "Next" }), url: baseURL }]);
   await other.evaluate(() => window.dispatchEvent(new Event("focus")));
   await expect(other.getByRole("button", { name: "Shopping cart, 0 items", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Shopping cart, 0 items", exact: true })).toBeVisible();
   await expect(page.getByLabel("Signed in as Next", { exact: true })).toBeVisible();
+  await expect(page.getByLabel("Count for Guest ticket", { exact: true })).toHaveValue("0");
+  await page.getByLabel("Count for Guest ticket", { exact: true }).fill("1");
+  await page.getByRole("region", { name: "Event Products", exact: true }).getByRole("button", { name: "Add to cart", exact: true }).click();
+  await page.getByRole("button", { name: "Shopping cart, 1 item", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
+  await expect(drawer.getByText("Non-member product for Next Buyer", { exact: true })).toBeVisible();
+  await expect(drawer.getByText("Non-member product for Test Buyer", { exact: true })).toHaveCount(0);
   await other.close();
 });
 

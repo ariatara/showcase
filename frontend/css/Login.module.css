@@ -23,6 +23,11 @@
   cursor: grab;
 }
 
+.accountLoginForm,
+.registrationPage .registrationForm {
+  background-color: rgba(0, 0, 0, 0.75);
+}
+
 .registrationPage {
   min-height: 100vh;
   padding: 100px 16px 64px;
@@ -32,6 +37,15 @@
 .loginForm.registrationForm {
   width: min(28rem, 100%);
   cursor: auto;
+}
+
+.loginForm.draggableForm {
+  cursor: grab;
+}
+
+.registrationPage .registrationForm > h3 {
+  margin-bottom: 24px;
+  text-align: center;
 }
 
 .loginNotification {

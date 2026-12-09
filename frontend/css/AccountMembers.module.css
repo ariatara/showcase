@@ -1,0 +1,14 @@
+.window {
+  margin-top: 16px;
+  padding: 0 24px 24px;
+}
+
+.window .panel {
+  padding: 24px 24px 48px;
+  background-color: rgba(0, 0, 0, 0.75);
+  cursor: auto;
+}
+
+.panel table {
+  --bs-table-color: rgba(var(--bs-orangered-rgb), var(--bs-text-opacity, 1));
+}

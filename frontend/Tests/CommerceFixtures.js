@@ -9,7 +9,7 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
   const gallery = await galleryFixture(page);
   gallery.row.view_template = viewTemplate;
   const state = { version: 0, lines: [], catalogReads: 0, captures: 0, captureStatus: "paid", quoteError: "", orders: {}, access,
-    accountId: 101, paymentsEnabled: true, writes: [], contextError: "", mutationError: "", mutationStatus: 409, mutationGate: null,
+    accountId: 101, buyerName: "Test Buyer", paymentsEnabled: true, writes: [], contextError: "", mutationError: "", mutationStatus: 409, mutationGate: null,
     members: [{ id: 101, first_name: "Test", last_name: "Member", membership_category: "Adult" }],
     memberProducts: [101, 102].map((id) => ({ id, name: id === 101 ? "First ticket" : "Second ticket", type: "Ticket",
       target: "Adult", image_name: "member ticket.png", unit_cents: id === 101 ? 1025 : 2000, available: 5,
@@ -46,7 +46,7 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
     const body = method === "GET" ? {} : request.postDataJSON();
     if (path.endsWith("/context")) {
       if (state.contextError) return fail(503, state.contextError);
-      return ok({ accountId: state.accountId, csrf: "test-csrf", paymentsEnabled: state.paymentsEnabled,
+      return ok({ accountId: state.accountId, buyerName: state.buyerName, csrf: "test-csrf", paymentsEnabled: state.paymentsEnabled,
         canPurchaseMemberProducts: state.access === "member", cart: cart(), cartVersion: state.version, cartCount: cart().cartCount,
         pendingOrderId: Object.values(state.orders).find((order) => !["paid", "completed", "cancelled", "expired", "failed", "refunded", "reversed"].includes(order.status))?.id ?? null,
         members: state.access === "member" ? state.members : [] });
@@ -63,28 +63,35 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
       if (state.mutationGate) await state.mutationGate;
       if (state.mutationError) return fail(state.mutationStatus, state.mutationError);
       if (body.version !== state.version) return fail(409, "Cart changed. Reload.");
-      if (method !== "DELETE" && (!Number.isInteger(body.quantity) || body.quantity < 1 || body.quantity > 99)) return fail(400, "Invalid quantity.");
+      if (method === "PATCH" && (!Number.isInteger(body.quantity) || body.quantity < 1 || body.quantity > 99)) return fail(400, "Invalid quantity.");
       if (method === "POST") {
-        const member = body.productKind !== "non-member";
-        if (member && state.access !== "member") return fail(403, "Member access required.");
-        const product = (member ? state.memberProducts : state.nonMemberProducts).find((product) => product.id === body.productId);
-        if (!product) return fail(404, "Product unavailable.");
-        const recipient = member ? state.members.find((person) => person.id === body.memberId &&
-          (product.target == null || person.membership_category === product.target)) : null;
-        if (member && !recipient) return fail(403, "Select an eligible member.");
-        const kind = member ? "member" : "non-member", key = member ? "product_id" : "non_member_product_id";
-        const existing = state.lines.find((line) => (line.product_kind || "member") === kind && line[key] === body.productId &&
-          (!member || line.member_id === body.memberId));
-        const combined = state.lines.filter((line) => (line.product_kind || "member") === kind && line[key] === body.productId)
-          .reduce((sum, line) => sum + line.quantity, body.quantity);
-        if (combined > (member ? product.available : product.inventory)) return fail(409, "Insufficient available inventory.");
-        if (existing) existing.quantity += body.quantity;
-        else state.lines.push({ id: Math.max(0, ...state.lines.map((line) => line.id)) + 1, product_kind: kind,
-          product_id: member ? product.id : null, non_member_product_id: member ? null : product.id,
-          member_id: recipient?.id ?? null, first_name: recipient?.first_name, last_name: recipient?.last_name,
-          name: product.name, image_name: product.image_name, event_date: product.event_date, event_title: product.event_title || "First event",
-          event_url: product.event_url || "gallery_event", quantity: body.quantity,
-          unit_cents: member ? product.unit_cents : Math.round(Number(product.price) * 100), issue: "", available: member ? product.available : product.inventory });
+        const items = body.items ?? [body], lines = structuredClone(state.lines);
+        if (!Array.isArray(items) || !items.length || items.length > 50) return fail(400, "Select from 1 to 50 products.");
+        for (const item of items) {
+          if (!Number.isInteger(item.quantity) || item.quantity < 1 || item.quantity > 99) return fail(400, "Invalid quantity.");
+          const member = item.productKind !== "non-member";
+          if (member && state.access !== "member") return fail(403, "Member access required.");
+          const product = (member ? state.memberProducts : state.nonMemberProducts).find((product) => product.id === item.productId);
+          if (!product) return fail(404, "Product unavailable.");
+          const recipient = member ? state.members.find((person) => person.id === item.memberId &&
+            (product.target == null || person.membership_category === product.target)) : null;
+          if (member && !recipient) return fail(403, "Select an eligible member.");
+          const kind = member ? "member" : "non-member", key = member ? "product_id" : "non_member_product_id";
+          const existing = lines.find((line) => (line.product_kind || "member") === kind && line[key] === item.productId &&
+            (!member || line.member_id === item.memberId));
+          const combined = lines.filter((line) => (line.product_kind || "member") === kind && line[key] === item.productId)
+            .reduce((sum, line) => sum + line.quantity, item.quantity);
+          if (combined > (member ? product.available : product.inventory)) return fail(409, "Insufficient available inventory.");
+          if ((existing?.quantity || 0) + item.quantity > 99 || (!existing && lines.length >= 50)) return fail(400, "Cart limit exceeded.");
+          if (existing) existing.quantity += item.quantity;
+          else lines.push({ id: Math.max(0, ...lines.map((line) => line.id)) + 1, product_kind: kind,
+            product_id: member ? product.id : null, non_member_product_id: member ? null : product.id,
+            member_id: recipient?.id ?? null, first_name: recipient?.first_name, last_name: recipient?.last_name,
+            name: product.name, image_name: product.image_name, event_date: product.event_date, event_title: product.event_title || "First event",
+            event_url: product.event_url || "gallery_event", quantity: item.quantity,
+            unit_cents: member ? product.unit_cents : Math.round(Number(product.price) * 100), issue: "", available: member ? product.available : product.inventory });
+        }
+        state.lines = lines;
       }
       else if (method === "DELETE") state.lines = state.lines.filter((line) => line.id !== Number(path.split("/").at(-1)));
       else state.lines.find((line) => line.id === Number(path.split("/").at(-1))).quantity = body.quantity;

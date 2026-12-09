@@ -1,16 +1,20 @@
-import { useParams, Link, Outlet } from "react-router-dom";
+import { useParams, useMatch, Link, Outlet } from "react-router-dom";
 import Axios from "axios";
+import styles from "../../../css/AccountDashboard.module.css";
 
 const AccountDashboard = () => {
   Axios.defaults.withCredentials = true;
 
   const { account_email } = useParams();
+  const dashboard = useMatch("/accountDashboard/:account_email");
+  const registering = useMatch("/accountDashboard/:account_email/registerMember");
+  const fitViewport = Boolean(dashboard || registering);
 
   return (
-    <div className="container-fluid pt-6">
-      <div className="row flex-nowrap">
+    <div className={`container-fluid ${fitViewport ? styles.viewport : "pt-6"}`}>
+      <div className={`row flex-nowrap${fitViewport ? ` ${styles.body}` : ""}`}>
         <div className="col-auto col-md-3 col-xl-2 px-sm-2 px-0 bg-dark">
-          <div className="d-flex flex-column align-items-center align-items-sm-start px-3 pt-2 text-white min-vh-100">
+          <div className={`d-flex flex-column align-items-center align-items-sm-start px-3 pt-2 text-white ${fitViewport ? styles.sidebar : "min-vh-100"}`}>
             <Link
               to="/accountDashboard"
               className="d-flex align-items-center pb-3 mb-md-1 mt-md-3 me-md-auto text-white text-decoration-none"
@@ -57,7 +61,7 @@ const AccountDashboard = () => {
             </ul>
           </div>
         </div>
-        <div className="col p-0 m-0">
+        <div className={`col p-0 m-0${registering ? ` ${styles.content}` : ""}${dashboard ? ` ${styles.background}` : ""}`}>
           <div className="p-2 d-flex justify-content-center shadow">
             <h3>Account Dashboard</h3>
           </div>

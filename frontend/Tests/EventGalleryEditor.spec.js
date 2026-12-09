@@ -111,6 +111,67 @@ for (const [hub, editorFor] of [["upper", upperEditor], ["lower", lowerEditor]])
   });
 }
 
+test("edit banner displays the original filename after upload and saves the full stored reference", async ({ page }) => {
+  const state = await galleryFixture(page);
+  state.row.banner_background_image_name = "";
+  const storedName = "bannerBackground_123_Summer, Picnic.png";
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  await page.route("http://localhost:3000/auth/upload/bannerBackground", async (route) => {
+    await gate;
+    await route.fulfill({ json: storedName });
+  });
+  await page.goto("/adminDashboard/editEvent/gallery_event");
+  const banner = page.getByRole("group", { name: "Banner Background Image:", exact: true });
+  const status = banner.getByRole("status");
+  await expect(status).toHaveCount(0);
+  await banner.locator('input[type="file"]').setInputFiles(selectedImage("Summer, Picnic.png"));
+  await expect(status).toHaveCount(0);
+  const upload = banner.getByRole("button", { name: "Upload", exact: true });
+  await upload.click();
+  await expect(upload).toBeDisabled();
+  await expect(status).toHaveCount(0);
+  release();
+  await expect(status).toHaveText("Summer, Picnic.png uploaded");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/\/adminDashboard\/events$/);
+  expect(state.writes.at(-1).payload.bannerBackground).toBe(storedName);
+});
+
+test("edit banner hides only the generated prefix when reopening saved images", async ({ page }) => {
+  const state = await galleryFixture(page);
+  const cases = [
+    ["bannerBackground_1796184405929_Banner-Background.jpg", "Banner-Background.jpg"],
+    ["bannerBackground_1796184405929_Summer_Picnic, 2026.png", "Summer_Picnic, 2026.png"],
+    ["Banner-Background.jpg", "Banner-Background.jpg"],
+    ["bannerBackground_custom_Banner.jpg", "bannerBackground_custom_Banner.jpg"],
+  ];
+  for (const [storedName, displayName] of cases) {
+    state.row.banner_background_image_name = storedName;
+    await page.goto("/adminDashboard/editEvent/gallery_event");
+    await expect(page.getByRole("group", { name: "Banner Background Image:", exact: true }).getByRole("status"))
+      .toHaveText(`${displayName} uploaded`);
+  }
+});
+
+test("edit banner keeps the previously uploaded filename when a replacement fails and updates it on retry", async ({ page }) => {
+  const state = await galleryFixture(page);
+  state.failUploads.add(1);
+  await page.goto("/adminDashboard/editEvent/gallery_event");
+  const banner = page.getByRole("group", { name: "Banner Background Image:", exact: true });
+  const status = banner.getByRole("status");
+  await expect(status).toHaveText("banner.png uploaded");
+  await banner.locator('input[type="file"]').setInputFiles(selectedImage("replacement.png"));
+  await expect(status).toHaveText("banner.png uploaded");
+  const upload = banner.getByRole("button", { name: "Upload", exact: true });
+  await upload.click();
+  await dismissPopup(page, "Upload temporarily unavailable");
+  await expect(status).toHaveText("banner.png uploaded");
+  await upload.click();
+  await expect(status).toHaveText("bannerBackground_2.png uploaded");
+  await expect(banner.getByText("banner.png", { exact: true })).toHaveCount(0);
+});
+
 for (const hub of ["Upper", "Lower"]) {
   test(`edit ${hub.toLowerCase()} background shows a gallery-style thumbnail that updates after uploading`, async ({ page }) => {
     const state = await galleryFixture(page, { upper: 1, lower: 1 });

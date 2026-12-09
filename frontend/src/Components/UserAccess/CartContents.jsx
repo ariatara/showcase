@@ -8,20 +8,22 @@ import styles from "../../../css/ShoppingCart.module.css";
 
 const validPrice = (value) => Number.isSafeInteger(value) && value >= 0;
 
-function CartLine({ line, busy, change }) {
+function CartLine({ line, busy, change, buyerName }) {
   const quantityId = useId();
   const quantityInput = useRef(null);
   useEffect(() => { quantityInput.current.value = String(line.quantity); }, [line.quantity]);
   const name = line.name || "Incomplete product";
   const member = line.product_kind !== "non-member";
-  const recipient = [line.first_name, line.last_name].filter(Boolean).join(" ");
+  const recipient = member ? [line.first_name, line.last_name].filter(Boolean).join(" ") : buyerName;
+  const audience = member ? "Member product" : "Non-member product";
+  const description = recipient ? `${audience} for ${recipient}` : `${audience} - ${member ? "Recipient" : "Account name"} unavailable`;
   const total = validPrice(line.unit_cents) ? line.unit_cents * line.quantity : null;
   return <article className={styles.line}>
     <ProductPicture filename={line.image_name} name={name} className={styles.picture} />
     <div className={styles.details}>
       <h3>{name}</h3>
-      <p>{member ? "Member product" : "Non-Member product"}</p>
-      {member && <p>{recipient ? `For ${recipient}` : "Recipient unavailable"}</p>}
+      <p className={styles.audience} title={description}>{description}</p>
+      <p>{line.event_title || "Event unavailable"}</p>
       <p>{validPrice(line.unit_cents) ? `${usd(line.unit_cents)} each` : "Price unavailable"}</p>
       {line.issue && <p role="alert" className={styles.error}>{line.issue}</p>}
       {line.changed && <p>Product details have changed. Review the current price and availability.</p>}
@@ -43,12 +45,18 @@ function CartLine({ line, busy, change }) {
     </div>
   </article>;
 }
-CartLine.propTypes = { line: PropTypes.object.isRequired, busy: PropTypes.bool, change: PropTypes.func.isRequired };
+CartLine.propTypes = { line: PropTypes.object.isRequired, busy: PropTypes.bool, change: PropTypes.func.isRequired,
+  buyerName: PropTypes.string };
 
 export default function CartContents({ drawer = false, onNavigate }) {
   const context = useCommerceContext();
   const navigate = useNavigate();
+  const firstEventHeadingId = useId();
   const [error, setError] = useState("");
+  const openPage = (path) => {
+    onNavigate?.();
+    navigate(path);
+  };
   const change = async (action, input) => {
     setError("");
     try { await context.changeCart(action, input); }
@@ -68,23 +76,25 @@ export default function CartContents({ drawer = false, onNavigate }) {
     groups.get(key).push(line);
   }
   const invalid = cart.lines.some((line) => line.issue || !validPrice(line.unit_cents));
+  const firstEvent = !drawer && cart.lines[0];
   return <div className={styles.contents} aria-busy={busy}>
     {error && <p role="alert" className={styles.error}>{error}</p>}
-    <div className={styles.layout}>
+    <div className={`${styles.layout}${firstEvent ? ` ${styles.alignedLayout}` : ""}`}>
+      {firstEvent && <header className={`${styles.eventHeader} ${styles.firstEventHeader}`}>
+        <h2 id={firstEventHeadingId}>{firstEvent.event_title || "Event unavailable"}</h2>
+      </header>}
       <div className={styles.groups}>
         {!cart.lines.length && <p>Your cart is empty.</p>}
-        {[...groups].map(([key, lines]) => <section className={styles.group} key={key}>
-          <header className={styles.eventHeader}>
+        {[...groups].map(([key, lines], index) => <section className={styles.group} key={key}
+          aria-labelledby={firstEvent && index === 0 ? firstEventHeadingId : undefined}>
+          {(!firstEvent || index > 0) && <header className={styles.eventHeader}>
             <h2>{lines[0].event_title || "Event unavailable"}</h2>
-            {lines[0].event_url && <Link to={`/events/${encodeURIComponent(lines[0].event_url)}`} onClick={onNavigate}>
-              <ActionLabel action="view">View event</ActionLabel>
-            </Link>}
-          </header>
-          {lines.map((line) => <CartLine key={line.id} line={line} busy={busy} change={change} />)}
+          </header>}
+          {lines.map((line) => <CartLine key={line.id} line={line} busy={busy} change={change} buyerName={context.buyerName} />)}
         </section>)}
       </div>
-      <aside className={styles.summary} aria-label="Cart summary">
-        <h2>Cart summary</h2>
+      <aside className={styles.summary} aria-label="Cart Summary">
+        <h2>Cart Summary</h2>
         <p>{cart.cartCount} {cart.cartCount === 1 ? "item" : "items"}</p>
         <dl><dt>Subtotal (USD)</dt><dd>{!invalid && validPrice(cart.subtotal_cents) ? usd(cart.subtotal_cents) : "Unavailable"}</dd></dl>
         <p>Discounts and any payment fee are shown at checkout.</p>
@@ -93,13 +103,12 @@ export default function CartContents({ drawer = false, onNavigate }) {
           <ActionLabel action="view">Open pending order</ActionLabel>
         </Link></p> : <>
           {invalid && <p>Resolve unavailable items before checkout.</p>}
-          {Boolean(cart.lines.length) && !invalid && !busy && <Link className={styles.checkout} to="/shoppingCheckout" onClick={onNavigate}>
-            <ActionLabel action="checkout">Review checkout</ActionLabel>
-          </Link>}
+          {Boolean(cart.lines.length) && !invalid && !busy && <button type="button" className={styles.checkout} onClick={() => openPage("/shoppingCheckout")}>
+            <ActionLabel action="checkout">Checkout</ActionLabel>
+          </button>}
         </>}
-        {drawer && <button type="button" className={styles.openCart} onClick={() => {
-          onNavigate?.(); navigate("/shoppingArea");
-        }}><ActionLabel action="openCart">Open Cart</ActionLabel></button>}
+        {drawer && <button type="button" className={styles.openCart} onClick={() => openPage("/shoppingArea")}>
+          <ActionLabel action="openCart">Open Cart</ActionLabel></button>}
       </aside>
     </div>
   </div>;

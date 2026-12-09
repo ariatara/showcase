@@ -37,10 +37,11 @@ export class CommerceStore {
 
   async buyer(db, id, memberClaim = true) {
     integer(id, "Account ID");
-    const [[account]] = await db.query(`SELECT a.id,a.account_email,r.account_role FROM accounts a
+    const [[account]] = await db.query(`SELECT a.id,a.account_email,a.first_name,a.last_name,r.account_role FROM accounts a
       LEFT JOIN account_roles r ON r.account_email=a.account_email AND r.account_role='Member' WHERE a.id=? FOR SHARE`, [id]);
     if (!account) throw new CommerceError(401, "Account is unavailable. Sign in again.");
     return { id: account.id, account_email: account.account_email,
+      buyerName: [account.first_name, account.last_name].map((part) => part.trim()).filter(Boolean).join(" "),
       canPurchaseMemberProducts: memberClaim === true && account.account_role === "Member" };
   }
 
@@ -53,7 +54,7 @@ export class CommerceStore {
       const cart = await this.loadCart(db, account);
       const [[pending]] = await db.query(`SELECT id FROM commerce_orders WHERE account_id=?
         AND status NOT IN ('paid','refunded','reversed','cancelled','expired','failed','completed') ORDER BY created_at DESC LIMIT 1`, [id]);
-      return { accountId: id, members, canPurchaseMemberProducts: account.canPurchaseMemberProducts,
+      return { accountId: id, buyerName: account.buyerName, members, canPurchaseMemberProducts: account.canPurchaseMemberProducts,
         cart, cartVersion: cart.version, cartCount: cart.cartCount,
         pendingOrderId: pending?.id ?? null };
     });
@@ -147,31 +148,44 @@ export class CommerceStore {
   async changeCart(id, action, input, memberClaim = true) {
     integer(input?.version, "Cart version", 0);
     if (!["add", "update", "remove"].includes(action)) throw new CommerceError(400, "Invalid cart action.");
-    if (action !== "remove") integer(input.quantity, "Quantity", 1, 99);
+    if (action === "update") integer(input.quantity, "Quantity", 1, 99);
+    const additions = action === "add" ? (input.items === undefined ? [input] : input.items) : [];
+    if (action === "add" && (!Array.isArray(additions) || !additions.length || additions.length > 50)) {
+      throw new CommerceError(400, "Select from 1 to 50 products to add.");
+    }
+    const identities = additions.map((item) => ({
+      ...productIdentity(item?.productKind, item?.productId, item?.memberId),
+      quantity: integer(item?.quantity, "Quantity", 1, 99),
+    }));
+    if (new Set(identities.map((identity) => `${identity.key}:${identity.memberId}`)).size !== identities.length) {
+      throw new CommerceError(400, "Each product and recipient can appear only once in a selection.");
+    }
     return this.transaction(async (db) => {
       const account = await this.buyer(db, id, memberClaim);
       const cart = await this.loadCart(db, account);
       if (cart.version !== Number(input.version)) throw new CommerceError(409, "Cart changed in another tab. Review the current cart.");
-      let affectedKey;
+      const affectedKeys = new Set();
       if (action === "add") {
-        const identity = productIdentity(input.productKind, input.productId, input.memberId);
-        affectedKey = identity.key;
-        if (identity.kind === "member" && !account.canPurchaseMemberProducts) throw new CommerceError(403, "Member access is required.");
-        await db.query(`SELECT id FROM ${identity.table} WHERE id=? FOR UPDATE`, [identity.id]);
-        const product = await requireProduct(db, identity);
-        if (identity.kind === "member") await requireRecipient(db, account, identity.memberId, product.target);
-        const prior = cart.lines.find((line) => productReference(line).key === affectedKey && line.member_id === identity.memberId);
-        if (!prior && cart.lines.length >= 50) throw new CommerceError(400, "A cart can contain at most 50 product/member lines.");
-        const quantity = integer((prior?.quantity || 0) + Number(input.quantity), "Combined quantity", 1, 99);
-        await db.query(`INSERT INTO commerce_cart_items(cart_id,${identity.column},member_id,quantity,product_version) VALUES(?,?,?,?,?)
-          ON DUPLICATE KEY UPDATE quantity=?,version=version+1,product_version=?`,
-        [cart.id, product.id, identity.memberId, quantity, product.version, quantity, product.version]);
+        await lockProducts(db, identities.map((identity) => ({ [identity.column]: identity.id })));
+        let lineCount = cart.lines.length;
+        for (const identity of identities) {
+          affectedKeys.add(identity.key);
+          if (identity.kind === "member" && !account.canPurchaseMemberProducts) throw new CommerceError(403, "Member access is required.");
+          const product = await requireProduct(db, identity);
+          if (identity.kind === "member") await requireRecipient(db, account, identity.memberId, product.target);
+          const prior = cart.lines.find((line) => productReference(line).key === identity.key && line.member_id === identity.memberId);
+          if (!prior && ++lineCount > 50) throw new CommerceError(400, "A cart can contain at most 50 product/member lines.");
+          const quantity = integer((prior?.quantity || 0) + identity.quantity, "Combined quantity", 1, 99);
+          await db.query(`INSERT INTO commerce_cart_items(cart_id,${identity.column},member_id,quantity,product_version) VALUES(?,?,?,?,?)
+            ON DUPLICATE KEY UPDATE quantity=?,version=version+1,product_version=?`,
+          [cart.id, product.id, identity.memberId, quantity, product.version, quantity, product.version]);
+        }
       } else {
         integer(input.itemId, "Cart item ID");
         const item = cart.lines.find((line) => line.id === Number(input.itemId));
         if (!item) throw new CommerceError(404, "Cart item not found.");
         const identity = productReference(item);
-        affectedKey = identity.key;
+        affectedKeys.add(identity.key);
         if (action !== "remove" && identity.kind === "member" && !account.canPurchaseMemberProducts) throw new CommerceError(403, "Member access is required.");
         await db.query(`SELECT id FROM ${identity.table} WHERE id=? FOR UPDATE`, [identity.id]);
         if (action === "remove") await db.query("DELETE FROM commerce_cart_items WHERE id=? AND cart_id=?", [item.id, cart.id]);
@@ -179,7 +193,7 @@ export class CommerceStore {
       }
       await db.query("UPDATE commerce_carts SET version=version+1 WHERE id=?", [cart.id]);
       const updated = await this.loadCart(db, account);
-      const invalid = updated.lines.find((line) => productReference(line).key === affectedKey && line.issue);
+      const invalid = updated.lines.find((line) => affectedKeys.has(productReference(line).key) && line.issue);
       if (action !== "remove" && invalid) throw new CommerceError(409, invalid.issue);
       return updated;
     });

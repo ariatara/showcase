@@ -39,6 +39,79 @@ async function mixedStore(t) {
   return { ...fixture, store: new CommerceStore(fixture.connect) };
 }
 
+test("selected products add atomically with one cart version and merge with existing lines", { skip: !mysqlEnabled }, async (t) => {
+  const { store } = await mixedStore(t);
+  const items = [{ productKind: "member", productId: 101, memberId: 101, quantity: 2 },
+    { productKind: "non-member", productId: 101, quantity: 3 }];
+  let cart = await store.changeCart(101, "add", { version: 0, items });
+  assert.equal(cart.version, 1); assert.equal(cart.cartCount, 5); assert.equal(cart.lines.length, 2);
+  assert.equal(cart.subtotal_cents, 2725);
+  cart = await store.changeCart(101, "add", { version: 1, items: items.map((item) => ({ ...item, quantity: 1 })) });
+  assert.equal(cart.version, 2); assert.equal(cart.cartCount, 7); assert.equal(cart.lines.length, 2);
+  await assert.rejects(store.changeCart(101, "add", { version: 1, items }), { status: 409 });
+  assert.deepEqual(await store.cart(101), cart);
+});
+
+test("selected-product failures roll back every addition and preserve recipient and role checks", { skip: !mysqlEnabled }, async (t) => {
+  const { store } = await mixedStore(t);
+  const before = await store.changeCart(101, "add", { version: 0, productKind: "non-member", productId: 102, quantity: 1 });
+  const first = { productKind: "non-member", productId: 101, quantity: 2 };
+  for (const [second, status, claim] of [
+    [{ productKind: "member", productId: 101, memberId: 101, quantity: 6 }, 409, true],
+    [{ productKind: "member", productId: 101, memberId: 102, quantity: 1 }, 403, true],
+    [{ productKind: "non-member", productId: 9999, quantity: 1 }, 404, true],
+    [{ productKind: "member", productId: 101, memberId: 101, quantity: 1 }, 403, false],
+  ]) {
+    await assert.rejects(store.changeCart(101, "add", { version: before.version, items: [first, second] }, claim), { status });
+    assert.deepEqual(await store.cart(101), before);
+  }
+});
+
+test("selected-product batches reject invalid bounds and duplicate lines, and allow exactly 50 lines", { skip: !mysqlEnabled }, async (t) => {
+  const { store, db } = await mixedStore(t);
+  const item = { productKind: "non-member", productId: 101, quantity: 1 };
+  const before = await store.cart(101);
+  for (const items of [null, {}, [], [null], [item, item], Array(51).fill(item),
+    [{ ...item, quantity: 0 }], [{ ...item, quantity: 100 }], [{ ...item, quantity: 1.5 }]]) {
+    await assert.rejects(store.changeCart(101, "add", { version: 0, items }), { status: 400 });
+    assert.deepEqual(await store.cart(101), before);
+  }
+  await db.query("INSERT INTO non_member_products(id,name,type,price,inventory,event_url,event_date) VALUES ?",
+    [Array.from({ length: 49 }, (_, i) => [200+i, `Batch ${i}`, "Ticket", 1, 5, "first", "2026-04-01"])]);
+  const items = [item, ...Array.from({ length: 49 }, (_, i) => ({ ...item, productId: 200+i }))];
+  const cart = await store.changeCart(101, "add", { version: 0, items }, false);
+  assert.equal(cart.lines.length, 50); assert.equal(cart.cartCount, 50); assert.equal(cart.version, 1);
+  await assert.rejects(store.changeCart(101, "add", { version: 1, items: [{ ...item, productId: 102 }] }), { status: 400 });
+  assert.deepEqual(await store.cart(101), cart);
+});
+
+test("simultaneous selected-product additions accept only one cart version", { skip: !mysqlEnabled }, async (t) => {
+  const { store } = await mixedStore(t);
+  const items = [101, 102].map((productId) => ({ productKind: "non-member", productId, quantity: 1 }));
+  const results = await Promise.allSettled([items, [...items].reverse()].map((batch) => store.changeCart(101, "add", { version: 0, items: batch }, false)));
+  assert.equal(results.filter((result) => result.status === "fulfilled").length, 1);
+  assert.equal(results.find((result) => result.status === "rejected").reason.status, 409);
+  const cart = await store.cart(101, false);
+  assert.equal(cart.version, 1); assert.equal(cart.cartCount, 2);
+});
+
+test("selected products aggregate stock across recipients before committing any lines", { skip: !mysqlEnabled }, async (t) => {
+  const { store, db } = await mixedStore(t);
+  await db.query(`INSERT INTO members(id,account_email,first_name,last_name,age_group,member_email,membership_category)
+    VALUES(103,'one@example.invalid','Second','Person','18-45','second@example.invalid','Adult')`);
+  const before = await store.cart(101);
+  const items = [
+    { productKind: "non-member", productId: 101, quantity: 1 },
+    { productId: 101, memberId: 101, quantity: 3 },
+    { productId: 101, memberId: 103, quantity: 3 },
+  ];
+  await assert.rejects(store.changeCart(101, "add", { version: 0, items }), { status: 409 });
+  assert.deepEqual(await store.cart(101), before);
+  items[2].quantity = 2;
+  const cart = await store.changeCart(101, "add", { version: 0, items });
+  assert.equal(cart.version, 1); assert.equal(cart.cartCount, 6); assert.equal(cart.lines.length, 3);
+});
+
 test("mixed cart groups colliding product IDs independently, merges quantities and returns one full context", { skip: !mysqlEnabled }, async (t) => {
   const { store } = await mixedStore(t);
   let cart = await store.changeCart(101, "add", { productKind: "member", productId: 101, memberId: 101, quantity: 2, version: 0 });

@@ -3,6 +3,8 @@ import { useEffect, useState, useRef } from "react";
 import { Link, useParams, useLocation } from "react-router-dom";
 import Axios from "axios";
 import Popup, { PopupButton } from "../Popup";
+import loginStyle from "../../../css/Login.module.css";
+import styles from "../../../css/AccountMembers.module.css";
 
 const AccountMembers = () => {
   const { account_email } = useParams();
@@ -58,53 +60,55 @@ const AccountMembers = () => {
   };
 
   return (
-    <div className="px-5 mt-3">
-      <div className="d-flex justify-content-center">
-        <h3>Member List</h3>
-      </div>
-      {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert">{error}</p>}
-      <div className="mt-3">
-        <table className="table">
-          <thead>
-            <tr>
-              <th>First Name</th>
-              <th>Last Name</th>
-              <th>Age Group</th>
-              <th>Member Email</th>
-              <th>Membership Category</th>
-              <th>Membership Date</th>
-              <th>Action</th>
-            </tr>
-          </thead>
-          <tbody>
-            {members.map((x) => (
-              <tr key={x.id}>
-                <td>{x.first_name}</td>
-                <td>{x.last_name}</td>
-                <td>{x.age_group}</td>
-                <td>{x.member_email}</td>
-                <td>{x.membership_category}</td>
-                <td>{x.membership_date}</td>
-                <td>
-                  <Link
-                    to={"/accountDashboard/" + encodeURIComponent(account_email) + "/editMember/" + x.id}
-                    className="btn btn-success btn-sm me-2"
-                  >
-                    <ActionLabel action="edit">Edit</ActionLabel>
-                  </Link>
-                  <button
-                    className="btn btn-danger btn-sm"
-                    disabled={deleting !== null}
-                    onClick={() => setPendingDelete(x)}
-                  >
-                    <ActionLabel action="delete">{deleting === x.id ? "Deleting..." : "Delete"}</ActionLabel>
-                  </button>
-                </td>
+    <div className={styles.window}>
+      <div role="region" aria-label="Member List" className={`${loginStyle.loginForm} ${styles.panel} rounded-5 border text-orangered`}>
+        <div className="d-flex justify-content-center">
+          <h3>Member List</h3>
+        </div>
+        {notice && <p role="status">{notice}</p>}
+        {error && <p role="alert">{error}</p>}
+        <div className="table-responsive mt-3" role="region" aria-label="Member table" tabIndex={0}>
+          <table className="table mb-0">
+            <thead>
+              <tr>
+                <th>First Name</th>
+                <th>Last Name</th>
+                <th>Age Group</th>
+                <th>Member Email</th>
+                <th>Membership Category</th>
+                <th>Membership Date</th>
+                <th>Action</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {members.map((x) => (
+                <tr key={x.id}>
+                  <td>{x.first_name}</td>
+                  <td>{x.last_name}</td>
+                  <td>{x.age_group}</td>
+                  <td>{x.member_email}</td>
+                  <td>{x.membership_category}</td>
+                  <td>{x.membership_date}</td>
+                  <td>
+                    <Link
+                      to={"/accountDashboard/" + encodeURIComponent(account_email) + "/editMember/" + x.id}
+                      className="btn btn-success btn-sm me-2"
+                    >
+                      <ActionLabel action="edit">Edit</ActionLabel>
+                    </Link>
+                    <button
+                      className="btn btn-danger btn-sm"
+                      disabled={deleting !== null}
+                      onClick={() => setPendingDelete(x)}
+                    >
+                      <ActionLabel action="delete">{deleting === x.id ? "Deleting..." : "Delete"}</ActionLabel>
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
       <Popup ref={deleteDialog} title="Delete Member"
         message={pendingDelete && <>Delete <strong>{pendingDelete.first_name} {pendingDelete.last_name}</strong> ({pendingDelete.member_email})? This cannot be undone.</>}

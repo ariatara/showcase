@@ -127,7 +127,7 @@ const AdminDashboard = () => {
             </ul>
           </div>
         </div>
-        <div className="col p-0 m-0">
+        <div className="col p-0 m-0" style={{ minWidth: 0 }}>
           <div className="p-2 d-flex justify-content-center shadow text-white">
             <h3>Administrator Dashboard</h3>
           </div>

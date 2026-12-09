@@ -15,6 +15,77 @@ async function registrationPage(page, respond) {
   await page.getByLabel("Password", { exact: true }).fill("Example#42");
 }
 
+async function movePanel(page, panel, x, y) {
+  const bounds = await panel.boundingBox();
+  await page.mouse.move(bounds.x + 16, bounds.y + 16);
+  await page.mouse.down();
+  await expect(panel).toHaveCSS("cursor", "grabbing");
+  await page.mouse.move(x, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(panel).toHaveCSS("cursor", "grab");
+  return panel.boundingBox();
+}
+
+for (const width of [390, 1440]) for (const [path, title] of [["/createAccount", "Create Account"], ["/login", "Account Login"]]) {
+  test(`${title} can be dragged safely at ${width}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 1100 });
+    const requests = [];
+    await registrationPage(page, async (route) => {
+      requests.push(route.request().postDataJSON());
+      await route.fulfill({ json: { Status: true } });
+    });
+    if (path === "/login") await page.goto(path);
+    const heading = page.getByRole("heading", { name: title, exact: true });
+    const panel = heading.locator("..");
+    await expect(panel).toHaveCSS("cursor", "grab");
+    const initial = await panel.boundingBox();
+    const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
+    const moved = await movePanel(page, panel, initial.x + 136, initial.y + 76);
+    expect(moved.x).toBeCloseTo(Math.min(initial.x + 120, viewportWidth - initial.width), 0);
+    expect(moved.y).toBeCloseTo(Math.min(initial.y + 60, 1100 - initial.height), 0);
+    const topLeft = await movePanel(page, panel, 0, 0);
+    const navigation = await page.locator("#MainNavigation").boundingBox();
+    expect(topLeft.x).toBeCloseTo(0, 0);
+    expect(topLeft.y).toBeCloseTo(navigation.y + navigation.height, 0);
+    const bottomRight = await movePanel(page, panel, width - 1, 1099);
+    expect(bottomRight.x + bottomRight.width).toBeCloseTo(viewportWidth, 0);
+    expect(bottomRight.y + bottomRight.height).toBeCloseTo(1100, 0);
+    const field = page.getByPlaceholder(path === "/login" ? "Enter Email" : "Enter First Name", { exact: true });
+    const fieldValue = path === "/login" ? "member@example.test" : "Changed";
+    await field.fill(fieldValue);
+    const transform = await panel.evaluate((element) => getComputedStyle(element).transform);
+    const protectedTargets = [field, heading.locator("[data-no-drag]")];
+    if (path === "/createAccount") protectedTargets.push(page.getByText("First Name", { exact: true }));
+    for (const target of protectedTargets) {
+      const bounds = await target.boundingBox();
+      await page.mouse.move(bounds.x + 8, bounds.y + bounds.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(bounds.x + 38, bounds.y + bounds.height / 2);
+      await page.mouse.up();
+      await expect(panel).toHaveCSS("transform", transform);
+    }
+    await expect(field).toHaveValue(fieldValue);
+    await page.setViewportSize({ width: 1280, height: 1000 });
+    await expect(panel).toHaveCSS("transform", "matrix(1, 0, 0, 1, 0, 0)");
+    const resized = await panel.boundingBox();
+    expect(resized.x + resized.width / 2).toBeCloseTo(640, 0);
+    await expect(field).toHaveValue(fieldValue);
+    if (path === "/createAccount") {
+      await page.getByLabel("Re-enter Password", { exact: true }).fill("Example#42");
+      await page.getByRole("button", { name: "Create Account", exact: true }).click();
+      await expect(page.getByRole("status")).toContainText("Account created successfully.");
+      expect(requests).toHaveLength(1);
+      expect(requests[0].first_name).toBe(fieldValue);
+      await page.getByRole("link", { name: "Sign in here.", exact: true }).click();
+      await expect(page).toHaveURL(/\/login$/);
+    } else {
+      await page.getByRole("button", { name: "Show password", exact: true }).click();
+      await expect(page.getByPlaceholder("Enter Password", { exact: true })).toHaveAttribute("type", "text");
+      expect(requests).toHaveLength(0);
+    }
+  });
+}
+
 test("registration requires matching passwords and shows success only after creation", async ({ page }) => {
   const requests = [];
   let finish;
@@ -81,6 +152,9 @@ for (const width of [390, 1440]) test(`registration keeps login styling over the
   await page.setViewportSize({ width, height: 900 });
   await registrationPage(page, (route) => route.abort());
   await page.goto("/login");
+  const loginPanel = page.getByRole("heading", { name: "Account Login", exact: true }).locator("..");
+  await expect(loginPanel).toHaveCSS("background-color", "rgba(0, 0, 0, 0.75)");
+  await expect(loginPanel).toHaveCSS("opacity", "1");
   const appearance = (element) => {
     const style = getComputedStyle(element);
     return { color: style.color, backgroundColor: style.backgroundColor, borderRadius: style.borderRadius,
@@ -90,7 +164,7 @@ for (const width of [390, 1440]) test(`registration keeps login styling over the
   const loginButton = await page.getByRole("button", { name: "Sign In", exact: true }).evaluate(appearance);
   await expectActionIcon(page.getByRole("button", { name: "Sign In", exact: true }), "box-arrow-in-right");
   const loginInput = await page.getByPlaceholder("Enter Email", { exact: true }).evaluate(appearance);
-  const loginRadius = await page.getByRole("heading", { name: "Account Login", exact: true }).locator("..").evaluate((element) => getComputedStyle(element).borderRadius);
+  const loginRadius = await loginPanel.evaluate((element) => getComputedStyle(element).borderRadius);
   await page.goto("/createAccount");
   const heading = page.getByRole("heading", { name: "Create Account", exact: true });
   const card = heading.locator("..");
@@ -110,6 +184,12 @@ for (const width of [390, 1440]) test(`registration keeps login styling over the
   expect(await page.getByRole("button", { name: "Create Account", exact: true }).evaluate(appearance)).toEqual(loginButton);
   expect(await page.getByLabel("Email", { exact: true }).evaluate(appearance)).toEqual(loginInput);
   await expect(card).toHaveCSS("border-radius", loginRadius);
+  await expect(card).toHaveCSS("background-color", "rgba(0, 0, 0, 0.75)");
+  await expect(card).toHaveCSS("opacity", "1");
+  await expect(heading).toHaveCSS("text-align", "center");
+  const headingBounds = await heading.boundingBox();
+  const firstNameBounds = await page.getByText("First Name", { exact: true }).boundingBox();
+  expect(firstNameBounds.y - headingBounds.y - headingBounds.height).toBeGreaterThanOrEqual(24);
   const bounds = await card.boundingBox();
   const navigation = await page.locator("#MainNavigation").boundingBox();
   expect(bounds.x).toBeGreaterThanOrEqual(0);
@@ -118,4 +198,6 @@ for (const width of [390, 1440]) test(`registration keeps login styling over the
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   await expect(page.getByLabel("Re-enter Password", { exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath(`create-account-${width}.png`), fullPage: true });
+  await page.goto("/resetPassword");
+  await expect(page.getByRole("heading", { name: "Reset your password", exact: true }).locator("..")).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
 });

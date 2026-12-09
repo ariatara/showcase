@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import Axios from "axios";
 import AccountMembers from "./AccountMembers";
+import styles from "../../../css/AccountDashboard.module.css";
 
 const AccountHome = () => {
   Axios.defaults.withCredentials = true;
@@ -19,7 +20,7 @@ const AccountHome = () => {
 
   return (
     <div>
-      <div className="d-flex justify-content-center flex-column align-items-center my-5">
+      <div className={`${styles.details} d-flex justify-content-center flex-column align-items-center`}>
         <h4>
           Account: {account.first_name} {account.last_name}
         </h4>

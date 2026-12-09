@@ -1,6 +1,73 @@
 import { test, expect } from "@playwright/test";
 import { commerceFixture } from "./CommerceFixtures.js";
 
+for (const audience of ["Member", "Non-Member"]) test(`${audience} products select by non-zero counts and add only those quantities atomically`, async ({ page }) => {
+  const state = await commerceFixture(page);
+  state.memberProducts[1].event_url = "gallery_event";
+  state.memberProducts.push({ ...state.memberProducts[0], id: 103, name: "Unselected member ticket" });
+  state.nonMemberProducts.push({ ...state.nonMemberProducts[0], id: 202, name: "Second guest ticket" },
+    { ...state.nonMemberProducts[0], id: 203, name: "Unselected guest ticket" });
+  await page.goto("/events/gallery_event");
+  const section = page.getByRole("region", { name: "Event Products", exact: true });
+  await section.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+  const panel = section.getByRole("tabpanel", { name: `${audience} Products`, exact: true });
+  const names = audience === "Member" ? ["First ticket", "Second ticket"] : ["Guest ticket", "Second guest ticket"];
+  const excludedName = audience === "Member" ? "Unselected member ticket" : "Unselected guest ticket";
+  const add = panel.getByRole("button", { name: "Add to cart", exact: true });
+  await expect(add).toHaveCount(1);
+  await expect(add).toBeDisabled();
+  await expect(panel.getByRole("checkbox")).toHaveCount(0);
+  for (const count of await panel.getByRole("spinbutton").all()) {
+    await expect(count).toHaveValue("0");
+    await expect(count).toHaveAttribute("min", "0");
+  }
+  await expect(panel.getByRole("separator")).toHaveCount(3);
+  for (const row of await panel.getByRole("article").all()) {
+    const line = row.locator("..").getByRole("separator");
+    await expect(line).toHaveCSS("border-top-style", "solid");
+    expect((await line.boundingBox()).y).toBeGreaterThanOrEqual((await row.boundingBox()).y + (await row.boundingBox()).height);
+  }
+  const firstCount = panel.getByLabel(`Count for ${names[0]}`, { exact: true });
+  await firstCount.fill("1");
+  await expect(add).toBeEnabled();
+  await firstCount.fill("0");
+  await expect(add).toBeDisabled();
+  await firstCount.fill("");
+  await expect(add).toBeDisabled();
+  await firstCount.fill("1");
+  await panel.getByLabel(`Count for ${names[1]}`, { exact: true }).fill("2");
+  await panel.getByLabel(`Count for ${excludedName}`, { exact: true }).fill("1");
+  await panel.getByLabel(`Count for ${excludedName}`, { exact: true }).fill("0");
+  const otherAudience = audience === "Member" ? "Non-Member" : "Member";
+  await section.getByRole("tab", { name: `${otherAudience} Products`, exact: true }).click();
+  await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toBeDisabled();
+  await section.getByRole("tab", { name: `${audience} Products`, exact: true }).click();
+  await expect(firstCount).toHaveValue("1");
+  for (const invalid of ["-1", "1.5"]) {
+    await firstCount.fill(invalid);
+    await add.click();
+    await expect(panel.getByRole("alert")).toContainText("whole-number count");
+    expect(state.writes).toHaveLength(0);
+  }
+  await firstCount.fill("1");
+  state.mutationError = "Selection stock changed. Please review.";
+  await add.click();
+  await expect(panel.getByRole("alert")).toContainText("Selection stock changed");
+  expect(state.lines).toHaveLength(0);
+  await expect(firstCount).toHaveValue("1");
+  await expect(panel.getByLabel(`Count for ${names[1]}`, { exact: true })).toHaveValue("2");
+  state.mutationError = "";
+  await add.click();
+  await expect(page.getByRole("button", { name: "Shopping cart, 3 items", exact: true })).toBeVisible();
+  expect(state.writes).toHaveLength(2);
+  expect(state.writes[1].body.items).toHaveLength(2);
+  expect(state.lines.map((line) => line.name)).toEqual(names);
+  expect(state.version).toBe(1);
+  await expect(add).toBeDisabled();
+  await expect(panel.getByRole("status")).toContainText("Added to your cart.");
+  for (const count of await panel.getByRole("spinbutton").all()) await expect(count).toHaveValue("0");
+});
+
 for (const viewTemplate of ["signature", "classic", "festive"]) {
   for (const access of ["guest", "nonmember", "member"]) test(`${viewTemplate} Event Products exposes only the allowed tabs for ${access}`, async ({ page }) => {
     await commerceFixture(page, { access, viewTemplate });
@@ -70,7 +137,7 @@ test("public products report load failures and can retry without granting member
 });
 
 test("loading another public page preserves counts and event navigation starts new selections", async ({ page }) => {
-  await commerceFixture(page, { access: "guest" });
+  await commerceFixture(page, { access: "nonmember" });
   await page.route("**/user/events/gallery_event/non-member-products*", (route) => {
     const after = new URL(route.request().url()).searchParams.get("after");
     return route.fulfill({ json: { Status: true, Result: { products: [{ id: after ? 202 : 201,
@@ -82,9 +149,11 @@ test("loading another public page preserves counts and event navigation starts n
   await section.getByRole("button", { name: "More products", exact: true }).click();
   await expect(section.getByLabel("Count for Second guest ticket", { exact: true })).toBeVisible();
   await expect(section.getByLabel("Count for Guest ticket", { exact: true })).toHaveValue("4");
+  await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toBeEnabled();
   await expect(section.getByRole("button", { name: "More products", exact: true })).toHaveCount(0);
   await page.goto("/events/second");
-  await expect(section.getByLabel("Count for Guest ticket", { exact: true })).toHaveValue("1");
+  await expect(section.getByLabel("Count for Guest ticket", { exact: true })).toHaveValue("0");
+  await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toBeDisabled();
 });
 
 for (const width of [390, 768, 1440]) test(`Event Products pictures come first and fields fit at ${width}px`, async ({ page }) => {
@@ -141,6 +210,7 @@ for (const width of [390, 768, 1440]) test(`Event Products pictures come first a
       expect(Math.abs(button.x + button.width - row.x - row.width)).toBeLessThanOrEqual(1);
     };
     await expectRightAligned();
+    await panel.getByRole("spinbutton").fill("1");
     await add.click();
     await expect(purchase.getByRole("status")).toContainText("Added to your cart.");
     await expectRightAligned();
@@ -185,35 +255,55 @@ test("missing and broken product pictures keep both catalogs readable", async ({
   }
 });
 
-test("member purchase chooses among eligible people and preserves a rejected quantity", async ({ page }) => {
+test("member selection assigns each product to an eligible person and preserves a rejected selection", async ({ page }) => {
   const state = await commerceFixture(page);
+  state.memberProducts[1].event_url = "gallery_event";
   state.members.push({ id: 102, first_name: "Second", last_name: "Person", membership_category: "Adult" });
   await page.goto("/events/gallery_event");
   const section = page.getByRole("region", { name: "Event Products", exact: true });
   await section.getByLabel("Count for First ticket").fill("2");
+  await section.getByLabel("Count for Second ticket").fill("1");
   await section.getByRole("button", { name: "Add to cart", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "Choose a member for First ticket", exact: true });
+  const dialog = page.getByRole("dialog", { name: "Choose members for selected products", exact: true });
   await expect(dialog).toBeVisible();
-  await expect(dialog.getByRole("button", { name: "Add to cart", exact: true })).toBeDisabled();
-  await dialog.getByRole("combobox").selectOption("102");
+  await expect(dialog.getByLabel("Member for First ticket")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toBeFocused();
+  await section.getByRole("button", { name: "Add to cart", exact: true }).click();
+  const confirm = dialog.getByRole("button", { name: "Add selected products", exact: true });
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel("Member for First ticket").selectOption("102");
+  await expect(confirm).toBeDisabled();
+  await dialog.getByLabel("Member for Second ticket").selectOption("101");
   state.mutationError = "Stock changed. Review your cart.";
-  await dialog.getByRole("button", { name: "Add to cart", exact: true }).click();
+  await confirm.click();
   await expect(dialog.getByRole("alert")).toContainText("Stock changed");
   await expect(section.getByLabel("Count for First ticket")).toHaveValue("2");
+  expect(state.lines).toHaveLength(0);
+  await expect(dialog.getByLabel("Member for First ticket")).toHaveValue("102");
+  await expect(dialog.getByLabel("Member for Second ticket")).toHaveValue("101");
   state.mutationError = "";
-  await dialog.getByRole("button", { name: "Add to cart", exact: true }).click();
+  await confirm.click();
   await expect(dialog).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Shopping cart, 2 items", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Shopping cart, 3 items", exact: true })).toBeVisible();
+  expect(state.writes).toHaveLength(2);
   expect(state.lines[0].member_id).toBe(102);
+  expect(state.lines[1].member_id).toBe(101);
+  await expect(section.getByRole("button", { name: "Open Cart", exact: true })).toBeFocused();
 });
 
 test("member purchase without eligible people is blocked without blocking public products", async ({ page }) => {
   const state = await commerceFixture(page);
   state.members = [];
+  state.nonMemberProducts.push({ ...state.nonMemberProducts[0], id: 202, name: "Sold out ticket", inventory: 0 });
   await page.goto("/events/gallery_event");
   const section = page.getByRole("region", { name: "Event Products", exact: true });
   await expect(section.getByText("Register an eligible member in your account to add this product.")).toBeVisible();
   await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toBeDisabled();
+  await expect(section.getByLabel("Count for First ticket", { exact: true })).toBeDisabled();
   await section.getByRole("tab", { name: "Non-Member Products", exact: true }).click();
+  await expect(section.getByLabel("Count for Sold out ticket", { exact: true })).toBeDisabled();
+  await section.getByLabel("Count for Guest ticket", { exact: true }).fill("1");
   await expect(section.getByRole("button", { name: "Add to cart", exact: true })).toBeEnabled();
 });

@@ -1,0 +1,9 @@
+.tableContainer { overflow-x: auto; }
+.table { table-layout: auto; }
+.table th, .table td { white-space: nowrap; }
+.table th:nth-child(-n+2), .table td:nth-child(-n+2) {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.table th:first-child, .table td:first-child { width: calc(100% * 3 / 7); min-width: 7.5rem; }
+.table th:nth-child(2), .table td:nth-child(2) { width: calc(100% * 4 / 7); min-width: 10rem; }

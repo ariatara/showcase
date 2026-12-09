@@ -17,7 +17,8 @@ test("commerce endpoints enforce verified identity, current roles, ownership and
   app.use("/account/commerce", routes.member); app.use("/auth/commerce", routes.admin);
   const server = await new Promise((resolve) => { const listening = app.listen(0, "127.0.0.1", () => resolve(listening)); });
   t.after(() => new Promise((resolve) => server.close(resolve)));
-  const token = JWToken.sign({ id: 101, account_email: "one@example.invalid", account_roles: ["Administrator", "Member"] }, SECRETS.SITEKEY);
+  const token = JWToken.sign({ id: 101, account_email: "one@example.invalid", first_name: "Old", last_name: "Token Name",
+    account_roles: ["Administrator", "Member"] }, SECRETS.SITEKEY);
   const request = async (path, { method = "GET", body, csrf, cookie = token, origin = config.origin } = {}) => {
     const response = await fetch(`http://127.0.0.1:${server.address().port}${path}`, { method,
       headers: { "Content-Type": "application/json", Origin: origin, Cookie: `loginToken=${cookie}`, ...(csrf ? { "X-Commerce-CSRF": csrf } : {}) },
@@ -27,12 +28,19 @@ test("commerce endpoints enforce verified identity, current roles, ownership and
   assert.equal((await request("/account/commerce/context", { cookie: "" })).status, 401);
   assert.equal((await request("/account/commerce/context", { cookie: "invalid" })).status, 401);
   const context = (await request("/account/commerce/context")).data.Result;
+  assert.equal(context.buyerName, "Test One");
   assert.equal(context.members.length, 1); assert.equal(context.paymentsEnabled, false);
   assert.equal((await request("/auth/commerce/settings")).status, 403);
   const body = { productId: 101, memberId: 101, quantity: 1, version: 0 };
   assert.equal((await request("/account/commerce/cart/items", { method: "POST", body })).status, 403);
   assert.equal((await request("/account/commerce/cart/items", { method: "POST", body, csrf: context.csrf, origin: "https://foreign.invalid" })).status, 403);
   assert.equal((await request("/account/commerce/cart/items", { method: "POST", body, csrf: context.csrf })).status, 200);
+  const selection = { version: 1, items: [
+    { productId: 101, memberId: 101, quantity: 1 }, { productId: 102, memberId: 101, quantity: 2 },
+  ] };
+  assert.equal((await request("/account/commerce/cart/items", { method: "POST", body: selection })).status, 403);
+  const batch = await request("/account/commerce/cart/items", { method: "POST", body: selection, csrf: context.csrf });
+  assert.equal(batch.status, 200); assert.equal(batch.data.Result.cartCount, 4); assert.equal(batch.data.Result.version, 2);
   const quote = (await request("/account/commerce/checkout/quote", { method: "POST", body: {}, csrf: context.csrf })).data.Result;
   assert.equal((await request("/account/commerce/checkout", { method: "POST", body: { hash: quote.hash, key: "disabled-paid" }, csrf: context.csrf })).status, 503);
   await db.query("INSERT INTO account_roles(account_email,account_role) VALUES('one@example.invalid','Administrator')");
@@ -127,6 +135,7 @@ test("buyer API protects typed member mutations and account-owned mixed/free che
   assert.equal((await request("/context", token(101, ["Member"], "wrong@example.invalid"))).status, 401);
   const cookie = token(102, ["Member"]), context = (await request("/context", cookie)).Result;
   assert.equal(context.accountId, 102); assert.equal(context.canPurchaseMemberProducts, false);
+  assert.equal(context.buyerName, "Test Two");
   assert.equal(context.cart.cartCount, 0); assert.equal(context.cart.subtotal_cents, 0);
   const body = { productKind: "non-member", productId: 101, quantity: 2, version: 0, accountId: 101, unit_cents: 9000, account_roles: ["Member"] };
   assert.equal((await request("/cart/items", cookie, { ...body, memberId: 102 }, context.csrf)).status, 400);

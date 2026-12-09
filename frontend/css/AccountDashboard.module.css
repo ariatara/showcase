@@ -1,0 +1,24 @@
+.background {
+  min-width: 0;
+  background: url("/Images/Victoria-Memorial.jpg") center / cover no-repeat;
+}
+
+.details {
+  margin-block: 3rem;
+  overflow-wrap: anywhere;
+}
+
+@media (max-height: 700px) {
+  .details { margin-block: 1rem; }
+}
+
+.viewport {
+  --top-gap: 6rem;
+  --footer-gap: 2rem;
+  padding-top: var(--top-gap);
+  padding-bottom: var(--footer-gap);
+}
+
+.body { min-height: calc(100dvh - var(--top-gap) - var(--footer-gap)); }
+.sidebar { min-height: 100%; }
+.content { display: flex; flex-direction: column; min-width: 0; }
