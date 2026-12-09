@@ -14,6 +14,7 @@ export default function CommerceProvider({ children }) {
   const location = useLocation();
   const [state, setState] = useState(initialCartState), stateRef = useRef(initialCartState);
   const [busy, setBusy] = useState(false), [drawerOpen, setDrawerOpen] = useState(false);
+  const drawerOpener = useRef(null);
   const sessionRef = useRef({ token: null, generation: 0, read: 0, announce: false });
   const readRef = useRef(), writeRef = useRef(), timerRef = useRef(), channelRef = useRef();
   const commit = useCallback((action) => {
@@ -21,7 +22,10 @@ export default function CommerceProvider({ children }) {
     setState(stateRef.current);
   }, []);
   const closeDrawer = useCallback(() => setDrawerOpen(false), []);
-  const openDrawer = useCallback(() => setDrawerOpen(true), []);
+  const openDrawer = useCallback((opener) => {
+    drawerOpener.current = opener instanceof HTMLElement ? opener : document.activeElement;
+    setDrawerOpen(true);
+  }, []);
   const notify = useCallback(() => {
     if (channelRef.current) channelRef.current.postMessage("changed");
     else {
@@ -86,7 +90,8 @@ export default function CommerceProvider({ children }) {
   }, [refresh]);
 
   const changeCart = useCallback(async (action, input) => {
-    if (!["add", "update", "remove"].includes(action)) throw new Error("Invalid cart action.");
+    if (!["add", "update", "remove", "registerMember", "deleteMember"].includes(action)) throw new Error("Invalid cart action.");
+    const accountWrite = ["registerMember", "deleteMember"].includes(action);
     if (writeRef.current) throw new Error("Please wait for the current cart update.");
     if (currentSession()?.token !== sessionRef.current.token) {
       await refresh(); throw new Error("Your session changed. Review your cart before trying again.");
@@ -97,20 +102,31 @@ export default function CommerceProvider({ children }) {
     const controller = new AbortController(); writeRef.current = controller; setBusy(true);
     try {
       const { itemId, ...body } = input;
-      const cart = await commerceRequest(`/account/commerce/cart/items${action === "add" ? "" : "/" + encodeURIComponent(itemId)}`, {
-        method: action === "add" ? "POST" : action === "update" ? "PATCH" : "DELETE",
-        csrf: data.csrf, body: { ...body, version: data.cart.version }, signal: controller.signal,
+      const path = action === "registerMember" ? "/account/registerMember" : action === "deleteMember" ? `/account/members/${encodeURIComponent(itemId)}` :
+        `/account/commerce/cart/items${action === "add" ? "" : "/" + encodeURIComponent(itemId)}`;
+      const result = await commerceRequest(path, {
+        method: ["add", "registerMember"].includes(action) ? "POST" : action === "update" ? "PATCH" : "DELETE",
+        csrf: data.csrf, body: action === "registerMember" ? body : action === "deleteMember" ? { cartVersion: data.cart.version } :
+          { ...body, version: data.cart.version }, signal: controller.signal,
       });
       if (controller.signal.aborted || generation !== sessionRef.current.generation || currentSession()?.token !== token) {
         await refresh(); throw new Error("Your session changed. Reload your cart.");
       }
+      if (accountWrite && (!Number.isSafeInteger(result?.id) || (action === "registerMember" &&
+          (!["active", "inactive"].includes(result.membership_status) || (result.membership_status === "inactive" && !result.cart))) ||
+          (action === "deleteMember" && !result.cart))) throw new Error("Invalid member registration response.");
       readRef.current?.abort(); sessionRef.current.read++;
-      commit({ type: "cart", generation, cart }); notify();
-      return cart;
+      const cart = accountWrite ? result.cart : result;
+      if (cart) commit({ type: "cart", generation, cart });
+      notify();
+      return result;
     } catch (error) {
       if (!controller.signal.aborted && generation === sessionRef.current.generation) {
         if ([401, 403].includes(error.status)) await refresh();
         else if (error.status === 409 || !error.status || error.status >= 500) await refresh();
+      }
+      if (accountWrite && (!error.status || error.status >= 500)) {
+        error.message += " The result could not be confirmed. Review Member List and your cart before retrying.";
       }
       throw error;
     } finally {
@@ -118,8 +134,11 @@ export default function CommerceProvider({ children }) {
     }
   }, [commit, refresh, notify]);
 
+  const registerMember = useCallback((member) => changeCart("registerMember", member), [changeCart]);
+  const deleteMember = useCallback((id) => changeCart("deleteMember", { itemId: id }), [changeCart]);
+
   return <CommerceContext.Provider value={{ ...state.data, status: state.status, error: state.error,
-    members: state.data?.members ?? [], busy, drawerOpen, openDrawer, closeDrawer, refresh, changeCart, clearSession }}>
+    members: state.data?.members ?? [], busy, drawerOpen, drawerOpener, openDrawer, closeDrawer, refresh, changeCart, registerMember, deleteMember, clearSession }}>
     {children}
   </CommerceContext.Provider>;
 }

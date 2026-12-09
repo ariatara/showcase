@@ -20,7 +20,7 @@ Steps for running the project locally on development box:
 
 5. Select the Run Script option (this may vary with the MySQL client you are using) which will create and pre-populate some of the tables.
 
-   The schema includes migrations 001-007, including zero-price products and optional member product targets. Do not run those migrations after a fresh installation. For an existing database, back up first and apply only missing migrations in order.
+   The schema includes migrations 001-010, including mixed event carts, paid membership registration, and the rename of `members.member_status` to `members.membership_status`. Do not run those migrations after a fresh installation. For an existing database, back up first, rehearse on a restored copy, and apply only missing migrations in order.
 
    Member Product Target **None** means no membership-category restriction; it is stored as NULL, not as a category. Member access and account ownership are still required. Products missing name, type, price, inventory, or date remain drafts and are not shown in Event View.
 
@@ -49,7 +49,7 @@ Steps for running the project locally on development box:
 
 15. Register a member by selecting the Register Member option on the left vertical navigation bar.
 
-16. Enter a member details and you will be brought back to the Account Dashboard page with the member details listed on it.
+16. Complete the member details and a valid email address. Non-administrators add an inactive member and its category-priced fee to the cart together; administrators register active members for free. Membership fees cannot be discounted. Payment does not yet activate a membership. Remove an unpaid membership to change its details; pending or paid registrations cannot be removed. The Member List displays each member's status.
 
 17. Select the Logout option on the left vertical navigation bar.
 

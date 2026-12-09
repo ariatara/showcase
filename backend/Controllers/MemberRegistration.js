@@ -1,8 +1,11 @@
 import { ROLES } from "../Configurations/Roles.js";
+import { CommerceStore } from "../Utilities/CommerceStore.js";
+import { integer } from "../Utilities/CommerceMoney.js";
+import { membershipPrice, removeUnpaidMembership } from "../Utilities/MembershipCommerce.js";
 
 const failure = (status, message) => Object.assign(new Error(message), { status });
 const editableFields = ["first_name", "last_name", "age_group", "member_email", "membership_category"];
-const ownedMemberQuery = `SELECT m.id,m.account_email,m.first_name,m.last_name,m.age_group,m.member_email,m.membership_category,m.membership_date
+const ownedMemberQuery = `SELECT m.id,m.account_email,m.first_name,m.last_name,m.age_group,m.member_email,m.membership_category,m.membership_date,m.membership_status
   FROM members m JOIN accounts a ON a.account_email=m.account_email JOIN account_roles r ON r.account_email=a.account_email
   WHERE m.id=? AND a.id=? AND a.account_email=? AND r.account_role IN (?,?,?)`;
 
@@ -61,29 +64,30 @@ function validateMember(input) {
 }
 
 function createMemberWriteHandler(connect, update) {
+  const store = new CommerceStore(connect);
   return async (request, response) => {
     try {
       const principal = requirePrincipal(request.principal);
       const id = update ? requireMemberId(request.params?.id) : undefined;
-      if (update && (!request.body || typeof request.body !== "object" || Array.isArray(request.body) ||
-        Object.keys(request.body).some((field) => !editableFields.includes(field)))) {
+      const allowedFields = update ? editableFields : ["account_email", ...editableFields];
+      if (!request.body || typeof request.body !== "object" || Array.isArray(request.body) ||
+        Object.keys(request.body).some((field) => !allowedFields.includes(field))) {
         throw failure(400, "Only member profile fields may be updated.");
       }
       const member = validateMember(update ? { ...request.body, account_email: principal.email } : request.body);
-      const db = await connect();
-      let memberId;
-      try {
-        await db.beginTransaction();
-        let account;
+      const result = await store.transaction(async (db) => {
+        let account, admin = false;
         if (update) {
           account = await ownedMember(db, id, principal, true);
+          if (account.membership_status !== "active") throw failure(409, "Inactive member details cannot be edited. Remove an unpaid membership and register again; pending or paid registrations cannot be changed.");
         } else {
           [[account]] = await db.query("SELECT id,account_email FROM accounts WHERE account_email=? FOR UPDATE", [member.account_email]);
           if (!account) throw failure(404, "Account not found.");
           const [roles] = await db.query(`SELECT r.account_role FROM account_roles r JOIN accounts a ON a.account_email=r.account_email
             WHERE a.id=? AND a.account_email=? FOR SHARE`, [principal.id, principal.email]);
           const allowed = roles.some((row) => [ROLES.ADMINISTRATOR, ROLES.MEMBER, ROLES.NONMEMBER].includes(row.account_role));
-          if (!allowed || (account.id !== principal.id && !roles.some((row) => row.account_role === ROLES.ADMINISTRATOR))) {
+          admin = roles.some((row) => row.account_role === ROLES.ADMINISTRATOR);
+          if (!allowed || (account.id !== principal.id && !admin)) {
             throw failure(403, "You may only register members for your own account unless you are an administrator.");
           }
         }
@@ -94,23 +98,26 @@ function createMemberWriteHandler(connect, update) {
         if (update) {
           await db.query(`UPDATE members SET first_name=?,last_name=?,age_group=?,member_email=?,membership_category=?
             WHERE id=? AND account_email=?`, [...editableFields.map((field) => member[field]), id, account.account_email]);
-          memberId = id;
-        } else {
+          return { id, membership_status: account.membership_status };
+        }
+        const buyer = !admin ? await store.buyer(db, principal.id, Array.isArray(request.roles) && request.roles.includes(ROLES.MEMBER)) : null;
+        const cart = buyer ? await store.loadCart(db, buyer) : null;
+        if (cart && cart.lines.length >= 50) throw failure(400, "A cart can contain at most 50 product/member lines. Remove an item before registering another member.");
+        const price = buyer ? await membershipPrice(db, member.membership_category) : null;
+        if (admin) {
           await db.query(`INSERT INTO account_roles(account_email,account_role) VALUES(?,?)
             ON DUPLICATE KEY UPDATE id=id`, [account.account_email, ROLES.MEMBER]);
-          const [result] = await db.query(`INSERT INTO members(account_email,first_name,last_name,age_group,member_email,membership_category)
-            VALUES(?,?,?,?,?,?)`, [account.account_email, ...editableFields.map((field) => member[field])]);
-          memberId = result.insertId;
         }
-        await db.commit();
-      } catch (error) {
-        try { await db.rollback(); }
-        catch (rollbackError) { console.error("Member registration rollback failed:", rollbackError.code || "UNKNOWN"); }
-        throw error;
-      } finally {
-        await closeConnection(db);
-      }
-      return response.json({ Status: true, Result: { id: memberId } });
+        const membershipStatus = admin ? "active" : "inactive";
+        const [created] = await db.query(`INSERT INTO members(account_email,first_name,last_name,age_group,member_email,membership_category,membership_status)
+          VALUES(?,?,?,?,?,?,?)`, [account.account_email, ...editableFields.map((field) => member[field]), membershipStatus]);
+        if (cart) {
+          await db.query("INSERT INTO commerce_cart_items(cart_id,membership_price_id,member_id,quantity) VALUES(?,?,?,1)", [cart.id, price.id, created.insertId]);
+          await db.query("UPDATE commerce_carts SET version=version+1 WHERE id=?", [cart.id]);
+        }
+        return { id: created.insertId, membership_status: membershipStatus, ...(cart ? { cart: await store.loadCart(db, buyer) } : {}) };
+      });
+      return response.json({ Status: true, Result: result });
     } catch (error) {
       return memberFailure(response, error, update ? "update" : "register");
     }
@@ -136,23 +143,57 @@ export function createMemberReadHandler(connect) {
 }
 
 export function createMemberDeleteHandler(connect) {
+  const store = new CommerceStore(connect);
   return async (request, response) => {
     try {
       const principal = requirePrincipal(request.principal);
       const id = requireMemberId(request.params?.id);
-      const db = await connect();
-      try {
-        await db.beginTransaction();
+      const cart = await store.transaction(async (db) => {
+        const account = await store.buyer(db, principal.id, Array.isArray(request.roles) && request.roles.includes(ROLES.MEMBER));
+        const current = await store.loadCart(db, account);
         const member = await ownedMember(db, id, principal, true);
-        const [result] = await db.query("DELETE FROM members WHERE id=? AND account_email=?", [id, member.account_email]);
-        if (result.affectedRows !== 1) throw failure(404, "Member not found.");
-        await db.commit();
-      } catch (error) {
-        try { await db.rollback(); }
-        catch (rollbackError) { console.error("Member deletion rollback failed:", rollbackError.code || "UNKNOWN"); }
-        throw error;
-      } finally { await closeConnection(db); }
-      return response.json({ Status: true, Result: { id } });
+        if (member.membership_status === "inactive") {
+          const version = integer(request.body?.cartVersion, "Cart version", 0);
+          if (version !== current.version) throw failure(409, "Cart changed. Reload before removing this registration.");
+          const line = current.lines.find((item) => item.member_id === id && item.product_kind === "membership");
+          if (!line) throw failure(409, "This membership has no unpaid cart item and cannot be deleted.");
+          await removeUnpaidMembership(db, account, line);
+          await db.query("UPDATE commerce_carts SET version=version+1 WHERE id=?", [current.id]);
+        } else {
+          const [removed] = await db.query("DELETE FROM members WHERE id=? AND account_email=?", [id, member.account_email]);
+          if (removed.affectedRows !== 1) throw failure(404, "Member not found.");
+        }
+        return store.loadCart(db, account);
+      });
+      return response.json({ Status: true, Result: { id, cart } });
     } catch (error) { return memberFailure(response, error, "delete"); }
+  };
+}
+
+export function createMemberListHandler(connect) {
+  const store = new CommerceStore(connect);
+  return async (request, response) => {
+    try {
+      const principal = requirePrincipal(request.principal);
+      const members = await store.transaction(async (db) => {
+        const account = await store.buyer(db, principal.id);
+        if (account.account_email !== principal.email) throw failure(401, "Account identity changed. Sign in again.");
+        const [roles] = await db.query("SELECT account_role FROM account_roles WHERE account_email=? FOR SHARE", [principal.email]);
+        if (!roles.some((row) => [ROLES.ADMINISTRATOR, ROLES.MEMBER, ROLES.NONMEMBER].includes(row.account_role)) ||
+            (request.params.account_email !== principal.email && !roles.some((row) => row.account_role === ROLES.ADMINISTRATOR))) {
+          throw failure(403, "You may only view members for your own account.");
+        }
+        const [rows] = await db.query(`SELECT m.*,
+          EXISTS(SELECT 1 FROM commerce_cart_items c JOIN commerce_carts cart ON cart.id=c.cart_id JOIN accounts a ON a.id=cart.account_id
+            WHERE c.member_id=m.id AND c.membership_price_id IS NOT NULL AND a.account_email=m.account_email) AS unpaid_fee,
+          EXISTS(SELECT 1 FROM commerce_order_items i JOIN commerce_orders o ON o.id=i.order_id
+            WHERE i.member_id=m.id AND i.membership_price_id IS NOT NULL AND o.status NOT IN ('cancelled','expired','failed')) AS payment_locked
+          FROM members m WHERE m.account_email=? ORDER BY m.id LIMIT 201`, [request.params.account_email]);
+        if (rows.length > 200) throw failure(409, "This account exceeds the supported member list limit.");
+        return rows.map(({ unpaid_fee, payment_locked, ...member }) => ({ ...member,
+          can_edit: member.membership_status === "active", can_delete: member.membership_status === "active" || Boolean(unpaid_fee && !payment_locked) }));
+      });
+      return response.json({ Status: true, Result: members });
+    } catch (error) { return memberFailure(response, error, "load"); }
   };
 }

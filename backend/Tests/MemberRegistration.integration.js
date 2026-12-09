@@ -35,10 +35,67 @@ async function fixture(t) {
   return { db, request, body, memberRequest };
 }
 
+test("non-admin registration prices each category and creates inactive members without granting a role", { skip: !mysqlEnabled }, async (t) => {
+  const { db, request, body } = await fixture(t);
+  for (const [category, cents] of [["Adult",10000],["Kid",3000],["Senior",7500],["Student",5000],["Youth",5000]]) {
+    const saved = await request({ ...body, membership_category: category, member_email: `${category}@example.invalid` }, 103, body.account_email, ["Non-member"]);
+    assert.equal(saved.status, 200); assert.equal(saved.data.Result.membership_status, "inactive");
+    const line = saved.data.Result.cart.lines.find((item) => item.member_id === saved.data.Result.id);
+    assert.equal(line.unit_cents, cents); assert.equal(line.quantity, 1);
+  }
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM account_roles WHERE account_email=? AND account_role='Member'", [body.account_email]))[0][0].n, 0);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM members WHERE membership_status='inactive'"))[0][0].n, 5);
+});
+
+test("invalid, duplicate and failed cart inserts cannot leave an inactive profile or fee behind", { skip: !mysqlEnabled }, async (t) => {
+  const { db, request, body } = await fixture(t);
+  const own = (details) => request(details, 103, body.account_email, ["Non-member"]);
+  for (const patch of [{ membership_status: "active" }, { member_status: "active" }, { price: 0 }, { member_email: "not-an-email" }, { first_name: " " }]) {
+    assert.equal((await own({ ...body, ...patch })).status, 400);
+  }
+  await db.query("DELETE FROM membership_prices WHERE category='Adult'");
+  assert.equal((await own(body)).status, 409);
+  await db.query("INSERT INTO membership_prices(category,price) VALUES('Adult',100)");
+  await db.query("CREATE TRIGGER reject_membership_line BEFORE INSERT ON commerce_cart_items FOR EACH ROW SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='injected cart failure'");
+  assert.equal((await own(body)).status, 500);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM members WHERE account_email=?", [body.account_email]))[0][0].n, 0);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM commerce_cart_items"))[0][0].n, 0);
+  await db.query("DROP TRIGGER reject_membership_line");
+  const results = await Promise.all([own(body), own(body)]);
+  assert.deepEqual(results.map((result) => result.status).sort(), [200,409]);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM commerce_cart_items"))[0][0].n, 1);
+});
+
+test("inactive profile edits are blocked and owned unpaid member deletion also removes the fee", { skip: !mysqlEnabled }, async (t) => {
+  const { db, request, body, memberRequest } = await fixture(t);
+  const saved = (await request(body, 103, body.account_email, ["Non-member"])).data.Result;
+  const { account_email, ...details } = body;
+  assert.equal((await memberRequest("PUT", saved.id, details, 103, account_email, ["Non-member"])).status, 409);
+  assert.equal((await memberRequest("DELETE", saved.id, { cartVersion: 0 }, 103, account_email, ["Non-member"])).status, 409);
+  const deleted = await memberRequest("DELETE", saved.id, { cartVersion: saved.cart.version }, 103, account_email, ["Non-member"]);
+  assert.equal(deleted.status, 200); assert.equal(deleted.data.Result.cart.cartCount, 0);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM members WHERE id=?", [saved.id]))[0][0].n, 0);
+});
+
+test("a full cart rejects registration without inserting a profile or advancing its version", { skip: !mysqlEnabled }, async (t) => {
+  const { db, request, body } = await fixture(t);
+  await db.query("INSERT INTO commerce_carts(id,account_id,version) VALUES(103,103,50)");
+  const profiles = Array.from({ length: 50 }, (_, index) => [body.account_email, "Existing", String(index), "18-45", `full-${index}@example.invalid`, "Adult", "inactive"]);
+  await db.query("INSERT INTO members(account_email,first_name,last_name,age_group,member_email,membership_category,membership_status) VALUES ?", [profiles]);
+  await db.query(`INSERT INTO commerce_cart_items(cart_id,membership_price_id,member_id,quantity)
+    SELECT 103,p.id,m.id,1 FROM members m JOIN membership_prices p ON p.category=m.membership_category WHERE m.account_email=?`, [body.account_email]);
+  const result = await request(body, 103, body.account_email, ["Non-member"]);
+  assert.equal(result.status, 400); assert.match(result.data.Error, /at most 50/);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM members WHERE account_email=?", [body.account_email]))[0][0].n, 50);
+  assert.equal((await db.query("SELECT version FROM commerce_carts WHERE id=103"))[0][0].version, 50);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM commerce_cart_items WHERE cart_id=103"))[0][0].n, 50);
+});
+
 test("admin and account-holder registration create profiles while preserving a single Member role", { skip: !mysqlEnabled }, async (t) => {
   const { db, request, body } = await fixture(t);
   const saved = await request(body);
   assert.equal(saved.status, 200); assert.equal(saved.data.Status, true);
+  assert.equal(saved.data.Result.membership_status, "active"); assert.equal(saved.data.Result.cart, undefined);
   const [[profile]] = await db.query("SELECT first_name,last_name,account_email FROM members WHERE id=?", [saved.data.Result.id]);
   assert.deepEqual(profile, { first_name: "New", last_name: "Member", account_email: body.account_email });
   assert.equal((await request({ ...body, member_email: "second-member@example.invalid" }, 103, body.account_email, ["Non-member"])).status, 200);

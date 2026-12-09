@@ -75,14 +75,17 @@ export default function OrderConfirmation({ id, action }) {
         : "Payment is not yet confirmed. Do not start another payment while this order is being checked."}</p>}
       {order.items.map((item, index) => {
         const member = item.product_kind !== "non-member" && item.productKind !== "non-member";
+        const membership = item.product_kind === "membership" || item.productKind === "membership";
         return <div className={cartStyles.checkoutLine} key={item.id || index}>
-          <strong>{item.eventTitle}: {item.name}</strong>
-          <p>{member ? "Member product" : "Non-Member product"}</p>
+          <strong>{membership ? item.name : `${item.eventTitle}: ${item.name}`}</strong>
+          <p>{membership ? `Membership fee - ${item.membershipCategory}` : member ? "Member product" : "Non-Member product"}</p>
           {member && <p>{item.memberName ? `For ${item.memberName}` : "Recipient unavailable"}</p>}
-          <p>Quantity {item.quantity} at {Number.isSafeInteger(item.unit_cents) && item.unit_cents >= 0 ? usd(item.unit_cents) : "Price unavailable"}</p>
+          <p>{!membership && `Quantity ${item.quantity} at `}{Number.isSafeInteger(item.unit_cents) && item.unit_cents >= 0 ? usd(item.unit_cents) : "Price unavailable"}</p>
         </div>;
       })}
       <OrderTotals amounts={order.amounts} />
+      {(paidComplete || freeComplete) && order.items.some((item) => item.product_kind === "membership" || item.productKind === "membership") &&
+        <p>Membership remains inactive. Activation is not available yet.</p>}
       {order.coupon && <p>Coupon: {order.coupon}</p>}
       {order.paymentMethod === "paypal" && order.status === "awaiting_approval" && order.approvalUrl && <button disabled={busy || !context.paymentsEnabled} onClick={resume}>
         <ActionLabel action="checkout">Continue to PayPal</ActionLabel>

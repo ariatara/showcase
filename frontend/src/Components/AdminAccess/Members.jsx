@@ -50,6 +50,7 @@ const Members = () => {
               <th>Member Email</th>
               <th>Membership Category</th>
               <th>Membership Date</th>
+              <th>Status</th>
               <th>Action</th>
             </tr>
           </thead>
@@ -63,19 +64,24 @@ const Members = () => {
                 <td>{x.member_email}</td>
                 <td>{x.membership_category}</td>
                 <td>{x.membership_date}</td>
+                <td>{x.membership_status === "active" ? "Active" : x.membership_status === "inactive" ? "Inactive" : "Unavailable"}</td>
                 <td>
-                  <Link
+                  {x.membership_status === "active" ? <Link
                     //to={"/adminDashboard/editMember/" + member.id}
                     className="btn btn-success btn-sm me-2"
                   >
                     <ActionLabel action="edit">Edit</ActionLabel>
-                  </Link>
+                  </Link> : <button type="button" className="btn btn-success btn-sm me-2" disabled>
+                    <ActionLabel action="edit">Edit</ActionLabel>
+                  </button>}
                   <button
                     className="btn btn-danger btn-sm"
+                    disabled={x.membership_status !== "active"}
                     //onClick={() => handleDelete(member.id)}
                   >
                     <ActionLabel action="delete">Delete</ActionLabel>
                   </button>
+                  {x.membership_status === "inactive" && <p className="small mb-0">Inactive details cannot be edited. The account holder can remove an unpaid registration from their cart.</p>}
                 </td>
               </tr>
             ))}

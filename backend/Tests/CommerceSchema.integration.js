@@ -2,6 +2,70 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { commerceDatabase, mysqlEnabled, seedCommerce, runSql } from "./CommerceFixtures.js";
 
+test("010 renames membership status without changing profiles, fee references or sequences", { skip: !mysqlEnabled }, async (t) => {
+  const tables = ["members", "accounts", "account_roles", "commerce_carts", "commerce_cart_items", "commerce_orders", "commerce_order_items"];
+  const before = {};
+  const { db } = await commerceDatabase(t, "pre010", async (legacy) => {
+    await seedCommerce(legacy);
+    await legacy.query("UPDATE members SET member_status='inactive' WHERE id=101");
+    await legacy.query("ALTER TABLE members AUTO_INCREMENT=500");
+    const [[price]] = await legacy.query("SELECT id FROM membership_prices WHERE category='Adult'");
+    await legacy.query("INSERT INTO commerce_carts(id,account_id,version) VALUES(42,101,7)");
+    await legacy.query("INSERT INTO commerce_cart_items(id,cart_id,membership_price_id,member_id,quantity) VALUES(51,42,?,101,1)", [price.id]);
+    await legacy.query(`INSERT INTO commerce_orders(id,account_id,cart_version,status,subtotal_cents,discount_cents,fee_cents,total_cents,pricing,idempotency_key,payload_hash,expires_at)
+      VALUES('rename-history',101,7,'awaiting_approval',10000,0,0,10000,'{}','rename-history','hash',NOW())`);
+    await legacy.query(`INSERT INTO commerce_order_items(order_id,membership_price_id,member_id,event_id,cart_item_id,cart_item_version,product_version,quantity,unit_cents,snapshot)
+      VALUES('rename-history',?,101,NULL,51,1,NULL,1,10000,'{"name":"Adult membership","memberName":"Member One"}')`, [price.id]);
+    for (const table of tables) before[table] = (await legacy.query(`SELECT * FROM ${table} ORDER BY id`))[0];
+  });
+  before.members = before.members.map(({ member_status, ...member }) => ({ ...member, membership_status: member_status }));
+  for (const table of tables) assert.deepEqual((await db.query(`SELECT * FROM ${table} ORDER BY id`))[0], before[table], table);
+  assert.equal((await db.query("SHOW COLUMNS FROM members LIKE 'member_status'"))[0].length, 0);
+  const [[column]] = await db.query("SHOW COLUMNS FROM members LIKE 'membership_status'");
+  assert.deepEqual([column.Type, column.Null, column.Default], ["varchar(16)", "NO", "active"]);
+  await assert.rejects(db.query("UPDATE members SET membership_status='unknown' WHERE id=101"), { code: "ER_CHECK_CONSTRAINT_VIOLATED" });
+  await assert.rejects(db.query("UPDATE members SET membership_status=NULL WHERE id=101"), { code: "ER_BAD_NULL_ERROR" });
+  const [created] = await db.query(`INSERT INTO members(account_email,first_name,last_name,age_group,member_email,membership_category)
+    VALUES('one@example.invalid','Default','Status','18-45','default@example.invalid','Adult')`);
+  assert.equal(created.insertId, 500);
+  assert.equal((await db.query("SELECT membership_status FROM members WHERE id=500"))[0][0].membership_status, "active");
+});
+
+for (const upgrade of [false, "pre009"]) test(`membership schema preserves profiles and constrains fee lines (${upgrade || "fresh"})`, { skip: !mysqlEnabled }, async (t) => {
+  let original;
+  const { db } = await commerceDatabase(t, upgrade, async (legacy) => {
+    if (!upgrade) return;
+    await seedCommerce(legacy);
+    original = (await legacy.query("SELECT * FROM members ORDER BY id"))[0];
+  });
+  if (!upgrade) await seedCommerce(db);
+  const [members] = await db.query("SELECT * FROM members ORDER BY id");
+  assert.ok(members.every((member) => member.membership_status === "active"));
+  if (original) assert.deepEqual(members.map(({ membership_status, ...member }) => member), original);
+  await assert.rejects(db.query("UPDATE members SET membership_status='unknown' WHERE id=101"));
+  await db.query("UPDATE members SET membership_status='inactive' WHERE id=101");
+  const [[price]] = await db.query("SELECT id FROM membership_prices WHERE category='Adult'");
+  await db.query("INSERT INTO commerce_carts(id,account_id) VALUES(1,101)");
+  await db.query("INSERT INTO commerce_cart_items(cart_id,membership_price_id,member_id,quantity,product_version) VALUES(1,?,101,1,NULL)", [price.id]);
+  for (const [product, member, quantity, version] of [[101,101,1,null],[null,null,1,null],[null,102,2,null],[null,102,1,1]]) {
+    await assert.rejects(db.query("INSERT INTO commerce_cart_items(cart_id,product_id,membership_price_id,member_id,quantity,product_version) VALUES(1,?,?,?,?,?)",
+      [product,price.id,member,quantity,version]));
+  }
+  await assert.rejects(db.query("INSERT INTO commerce_cart_items(cart_id,membership_price_id,member_id,quantity) VALUES(1,?,101,1)", [price.id]));
+  await assert.rejects(db.query("DELETE FROM members WHERE id=101"));
+  await db.query(`INSERT INTO commerce_orders(id,account_id,cart_version,status,subtotal_cents,discount_cents,fee_cents,total_cents,pricing,idempotency_key,payload_hash,expires_at)
+    VALUES('membership-history',101,0,'cancelled',10000,0,0,10000,'{}','membership-history','hash',NOW())`);
+  await db.query(`INSERT INTO commerce_order_items(order_id,membership_price_id,member_id,event_id,cart_item_id,cart_item_version,product_version,quantity,unit_cents,snapshot)
+    VALUES('membership-history',?,101,NULL,1,1,NULL,1,10000,'{"name":"Adult membership","memberName":"Member One"}')`, [price.id]);
+  await assert.rejects(db.query("UPDATE commerce_order_items SET event_id=101 WHERE order_id='membership-history'"));
+  await db.query("DELETE FROM commerce_cart_items WHERE cart_id=1");
+  await assert.rejects(db.query("DELETE FROM members WHERE id=101"));
+  await db.query("UPDATE commerce_order_items SET member_id=NULL WHERE order_id='membership-history'");
+  await db.query("DELETE FROM members WHERE id=101");
+  const [[item]] = await db.query("SELECT snapshot,unit_cents FROM commerce_order_items WHERE order_id='membership-history'");
+  assert.equal(item.snapshot.memberName, "Member One"); assert.equal(Number(item.unit_cents), 10000);
+});
+
 for (const upgrade of [false, true, "current", "pre008"]) {
   test(`commerce schema ${upgrade === "current" ? "current-schema upgrade" : upgrade ? "pre-001 upgrade" : "fresh"} defaults and constraints`, { skip: !mysqlEnabled }, async (t) => {
     const { db } = await commerceDatabase(t, upgrade);

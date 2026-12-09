@@ -3,6 +3,7 @@ import { CommerceError, couponCode, integer } from "./CommerceMoney.js";
 import { hash, utcDate } from "./CommerceStore.js";
 import { verifyOrder, verifyPayment } from "../Services/PayPalClient.js";
 import { productReference, lockProducts, requireProduct, requireRecipient } from "./ProductCommerce.js";
+import { requireMembership } from "./MembershipCommerce.js";
 
 const finalStates = ["paid", "refunded", "reversed", "cancelled", "expired", "failed", "completed"];
 const creationWindow = 5 * 60 * 60 * 1000;
@@ -25,7 +26,7 @@ export class OrderService {
       owner == null ? [id] : [id, owner]);
     if (!order) throw new CommerceError(404, "Order not found.");
     const [items] = await db.query(`SELECT * FROM commerce_order_items WHERE order_id=?
-      ORDER BY product_id IS NULL,COALESCE(product_id,non_member_product_id),id`, [id]);
+      ORDER BY product_id IS NULL,COALESCE(product_id,non_member_product_id,membership_price_id),id`, [id]);
     return { ...order, items };
   }
 
@@ -68,11 +69,12 @@ export class OrderService {
         const product = productReference(line);
         const snapshot = { name: line.name, type: line.type, target: line.target, product_kind: product.kind,
           image_name: line.image_name, eventTitle: line.event_title, eventURL: line.event_url, eventDate: line.event_date,
-          memberName: product.kind === "member" ? `${line.first_name} ${line.last_name}` : null };
-        await db.query(`INSERT INTO commerce_order_items(order_id,product_id,non_member_product_id,event_id,member_id,cart_item_id,cart_item_version,
-          product_version,quantity,unit_cents,snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
-        [id, line.product_id, line.non_member_product_id, line.event_id, line.member_id, line.id, line.version, line.current_version, line.quantity, line.unit_cents, JSON.stringify(snapshot)]);
-        quantities.set(product.key, { ...product, quantity: (quantities.get(product.key)?.quantity || 0) + line.quantity });
+          memberName: product.kind !== "non-member" ? `${line.first_name} ${line.last_name}` : null,
+          ...(product.kind === "membership" ? { memberId: line.member_id, memberEmail: line.member_email, membershipCategory: line.membership_category } : {}) };
+        await db.query(`INSERT INTO commerce_order_items(order_id,product_id,non_member_product_id,membership_price_id,event_id,member_id,cart_item_id,cart_item_version,
+          product_version,quantity,unit_cents,snapshot) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+        [id, line.product_id, line.non_member_product_id, line.membership_price_id, line.event_id, line.member_id, line.id, line.version, line.current_version, line.quantity, line.unit_cents, JSON.stringify(snapshot)]);
+        if (product.kind !== "membership") quantities.set(product.key, { ...product, quantity: (quantities.get(product.key)?.quantity || 0) + line.quantity });
       }
       for (const product of quantities.values()) await db.query(`INSERT INTO commerce_reservations(order_id,${product.column},quantity) VALUES(?,?,?)`, [id, product.id, product.quantity]);
       if (quote.coupon) await db.query("INSERT INTO commerce_coupon_redemptions(order_id,coupon_id,account_id) VALUES(?,?,?)", [id, quote.coupon.id, owner]);
@@ -110,7 +112,14 @@ export class OrderService {
     await lockProducts(db, order.items);
     const [reservations] = await db.query(`SELECT * FROM commerce_reservations WHERE order_id=? AND state='active'
       ORDER BY product_id IS NULL,COALESCE(product_id,non_member_product_id) FOR UPDATE`, [order.id]);
-    if (!reservations.length) throw new CommerceError(409, "Order has no active reservation. Reconciliation is required.");
+    const expected = new Map();
+    for (const item of order.items) {
+      const product = productReference(item);
+      if (product.kind !== "membership") expected.set(product.key, (expected.get(product.key) || 0) + item.quantity);
+    }
+    if (reservations.length !== expected.size || reservations.some((row) => expected.get(productReference(row).key) !== row.quantity)) {
+      throw new CommerceError(409, "Order reservations are inconsistent. Reconciliation is required.");
+    }
     for (const reservation of reservations) {
       const product = productReference(reservation);
       const [result] = await db.query(`UPDATE ${product.table} SET inventory=inventory-?,version=version+1 WHERE id=? AND inventory>=?`,
@@ -162,15 +171,20 @@ export class OrderService {
     }
     if (provider.status !== "APPROVED") return order;
     const begin = await this.store.transaction(async (db) => {
+      const account = await this.store.buyer(db, order.account_id, memberClaim);
+      await db.query("SELECT id FROM commerce_carts WHERE account_id=? FOR UPDATE", [order.account_id]);
       const current = await this.read(db, id, owner, true);
       if (current.capture_id) return false;
       if (current.status === "capture_in_progress" && Date.now() - utcDate(current.created_at).getTime() < creationWindow) return true;
       if (current.status !== "awaiting_approval") return false;
       if (utcDate(current.expires_at).getTime() <= Date.now()) throw new CommerceError(409, "Checkout expired. Cancel it and review a new quote.");
-      const account = await this.store.buyer(db, current.account_id, memberClaim);
       await lockProducts(db, current.items);
       for (const item of current.items) {
         const identity = productReference(item);
+        if (identity.kind === "membership") {
+          await requireMembership(db, account, item);
+          continue;
+        }
         if (identity.kind === "member" && !account.canPurchaseMemberProducts) throw new CommerceError(403, "Member access is required.");
         try {
           const product = await requireProduct(db, identity);
@@ -208,6 +222,7 @@ export class OrderService {
       throw new CommerceError(409, "Payment is pending or uncertain; reservations have been retained.");
     }
     return this.store.transaction(async (db) => {
+      await db.query("SELECT id FROM commerce_carts WHERE account_id=? FOR UPDATE", [order.account_id]);
       const current = await this.read(db, id, owner, true);
       if (finalStates.includes(current.status)) return current;
       if (!denied && !["creating_payment", "awaiting_approval"].includes(current.status)) throw new CommerceError(409, "Capture may be in progress; cancellation cannot release stock.");

@@ -1,6 +1,6 @@
--- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 008.
+-- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 010.
 -- For existing databases, apply only missing migrations in order instead of rerunning this script.
--- Do not apply migrations 001-008 after installing this consolidated schema.
+-- Do not apply migrations 001-009 after installing this consolidated schema.
 
 /*
 showcase Accounts
@@ -88,6 +88,8 @@ CREATE TABLE IF NOT EXISTS showcase.members (
 	member_email         VARCHAR(128)    NOT NULL   ,
 	membership_category  VARCHAR(64)    NOT NULL   ,
 	membership_date      DATETIME  DEFAULT (CURRENT_TIMESTAMP)  NOT NULL   ,
+	membership_status    VARCHAR(16) NOT NULL DEFAULT 'active',
+	CONSTRAINT chk_membership_status CHECK(membership_status IN ('active','inactive')),
 	CONSTRAINT unq_members UNIQUE ( member_email ) 
  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
@@ -242,7 +244,7 @@ CREATE TABLE IF NOT EXISTS showcase.commerce_carts (
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS showcase.commerce_cart_items (
     id INT AUTO_INCREMENT PRIMARY KEY, cart_id INT NOT NULL, product_id INT NULL, member_id INT NULL,
-    quantity INT NOT NULL, version INT NOT NULL DEFAULT 1, product_version INT NOT NULL,
+    quantity INT NOT NULL, version INT NOT NULL DEFAULT 1, product_version INT NULL,
     UNIQUE(cart_id,product_id,member_id), CHECK(quantity BETWEEN 1 AND 99),
     FOREIGN KEY(cart_id) REFERENCES showcase.commerce_carts(id) ON DELETE CASCADE,
     FOREIGN KEY(product_id) REFERENCES showcase.member_products(id),
@@ -250,9 +252,15 @@ CREATE TABLE IF NOT EXISTS showcase.commerce_cart_items (
     non_member_product_id INT NULL,
     CONSTRAINT unq_cart_non_member UNIQUE(cart_id,non_member_product_id),
     CONSTRAINT fk_cart_non_member_product FOREIGN KEY(non_member_product_id) REFERENCES showcase.non_member_products(id),
+    membership_price_id INT NULL,
+    CONSTRAINT unq_cart_membership UNIQUE(cart_id,membership_price_id,member_id),
+    CONSTRAINT fk_cart_membership FOREIGN KEY(membership_price_id) REFERENCES showcase.membership_prices(id),
     CONSTRAINT chk_cart_product CHECK (
-        (product_id IS NOT NULL AND non_member_product_id IS NULL AND member_id IS NOT NULL) OR
-        (product_id IS NULL AND non_member_product_id IS NOT NULL AND member_id IS NULL))
+        (membership_price_id IS NULL AND product_version IS NOT NULL AND
+            ((product_id IS NOT NULL AND non_member_product_id IS NULL AND member_id IS NOT NULL) OR
+             (product_id IS NULL AND non_member_product_id IS NOT NULL AND member_id IS NULL))) OR
+        (membership_price_id IS NOT NULL AND product_id IS NULL AND non_member_product_id IS NULL AND
+            member_id IS NOT NULL AND quantity=1 AND product_version IS NULL))
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS showcase.commerce_coupons (
     id INT AUTO_INCREMENT PRIMARY KEY, code VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
@@ -293,8 +301,8 @@ CREATE TABLE IF NOT EXISTS showcase.commerce_orders (
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS showcase.commerce_order_items (
     id INT AUTO_INCREMENT PRIMARY KEY, order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    product_id INT NULL, event_id INT NOT NULL, member_id INT NULL,
-    cart_item_id INT NOT NULL, cart_item_version INT NOT NULL, product_version INT NOT NULL,
+    product_id INT NULL, event_id INT NULL, member_id INT NULL,
+    cart_item_id INT NOT NULL, cart_item_version INT NOT NULL, product_version INT NULL,
     quantity INT NOT NULL, unit_cents BIGINT NOT NULL, snapshot JSON NOT NULL,
     INDEX(cart_item_id),
     FOREIGN KEY(order_id) REFERENCES showcase.commerce_orders(id), FOREIGN KEY(product_id) REFERENCES showcase.member_products(id),
@@ -302,9 +310,14 @@ CREATE TABLE IF NOT EXISTS showcase.commerce_order_items (
     CHECK(quantity BETWEEN 1 AND 99), CHECK(unit_cents >= 0),
     non_member_product_id INT NULL,
     CONSTRAINT fk_order_non_member_product FOREIGN KEY(non_member_product_id) REFERENCES showcase.non_member_products(id),
+    membership_price_id INT NULL,
+    CONSTRAINT fk_order_membership FOREIGN KEY(membership_price_id) REFERENCES showcase.membership_prices(id),
     CONSTRAINT chk_order_product CHECK (
-        (product_id IS NOT NULL AND non_member_product_id IS NULL AND member_id IS NOT NULL) OR
-        (product_id IS NULL AND non_member_product_id IS NOT NULL AND member_id IS NULL))
+        (membership_price_id IS NULL AND product_version IS NOT NULL AND event_id IS NOT NULL AND
+            ((product_id IS NOT NULL AND non_member_product_id IS NULL AND member_id IS NOT NULL) OR
+             (product_id IS NULL AND non_member_product_id IS NOT NULL AND member_id IS NULL))) OR
+        (membership_price_id IS NOT NULL AND product_id IS NULL AND non_member_product_id IS NULL AND
+            event_id IS NULL AND quantity=1 AND product_version IS NULL))
 ) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS showcase.commerce_reservations (
     order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, product_id INT NULL,

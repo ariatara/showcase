@@ -16,19 +16,23 @@ export function productIdentity(kind, id, memberId) {
 }
 
 export function productReference(line) {
-  const member = line.product_id != null, nonMember = line.non_member_product_id != null;
-  if (member === nonMember) throw new CommerceError(400, "Exactly one product reference is required.");
+  const member = line.product_id != null, nonMember = line.non_member_product_id != null, membership = line.membership_price_id != null;
+  if (Number(member) + Number(nonMember) + Number(membership) !== 1) throw new CommerceError(400, "Exactly one product reference is required.");
+  if (membership) {
+    const id = integer(line.membership_price_id, "Membership price ID");
+    return { kind: "membership", id, key: `membership:${id}`, table: "membership_prices", column: "membership_price_id" };
+  }
   return productMapping(member ? "member" : "non-member", member ? line.product_id : line.non_member_product_id);
 }
 
 export function eligibleMember(account, member, target) {
-  return Boolean(account.canPurchaseMemberProducts && member && member.account_email === account.account_email &&
+  return Boolean(account.canPurchaseMemberProducts && member?.membership_status === "active" && member.account_email === account.account_email &&
     (target == null || member.membership_category === target));
 }
 
 export async function requireRecipient(db, account, memberId, target) {
   if (!account.canPurchaseMemberProducts) throw new CommerceError(403, "Member access is required.");
-  const [[member]] = await db.query("SELECT id,account_email,membership_category FROM members WHERE id=? FOR SHARE", [memberId]);
+  const [[member]] = await db.query("SELECT id,account_email,membership_category,membership_status FROM members WHERE id=? FOR SHARE", [memberId]);
   if (!eligibleMember(account, member, target)) throw new CommerceError(403, "Select an eligible registered member from your account.");
   return member;
 }
@@ -44,6 +48,7 @@ export async function lockProducts(db, lines) {
 }
 
 export async function requireProduct(db, identity) {
+  if (identity.kind === "membership") throw new CommerceError(400, "Membership fees are not event products.");
   const [[product]] = await db.query(`SELECT p.*,e.id AS event_id FROM ${identity.table} p JOIN events e ON e.url=p.event_url
     WHERE p.id=? AND p.active=TRUE AND p.is_draft=FALSE AND e.published=TRUE FOR SHARE`, [identity.id]);
   if (!product) throw new CommerceError(404, "Product is unavailable.");

@@ -6,7 +6,7 @@ import CartContents from "./CartContents";
 import styles from "../../../css/ShoppingCart.module.css";
 
 export default function CartDrawer() {
-  const { drawerOpen, closeDrawer, accountId } = useCommerceContext();
+  const { drawerOpen, drawerOpener, closeDrawer, accountId } = useCommerceContext();
   const dialogRef = useRef(null);
   const location = useLocation();
   const route = useRef(location.key);
@@ -19,7 +19,7 @@ export default function CartDrawer() {
   useEffect(() => {
     if (!drawerOpen) return;
     const dialog = dialogRef.current;
-    const opener = document.activeElement;
+    const opener = drawerOpener.current;
     const previousOverflow = document.body.style.overflow;
     dialog.showModal();
     document.body.style.overflow = "hidden";
@@ -28,7 +28,7 @@ export default function CartDrawer() {
       document.body.style.overflow = previousOverflow;
       if (opener instanceof HTMLElement && opener.isConnected && !opener.matches(":disabled")) opener.focus({ preventScroll: true });
     };
-  }, [drawerOpen]);
+  }, [drawerOpen, drawerOpener]);
   return <Popup ref={dialogRef} title="Shopping cart" role="dialog" aria-modal="true" tabIndex={-1}
     className={styles.drawer} actions={null}
     onCancel={(event) => { event.preventDefault(); closeDrawer(); }}

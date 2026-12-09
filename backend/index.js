@@ -4,7 +4,7 @@ import CookieParser from "cookie-parser";
 import DotEnv from "dotenv";
 import Morgan from "morgan";
 import AdminRouter from "./Routes/AdminRoutes.js";
-import AccountRouter from "./Routes/AccountRoutes.js";
+import { createAccountRouter } from "./Routes/AccountRoutes.js";
 import UserRouter from "./Routes/UserRoutes.js";
 import VerifyRole from "./Middlewares/RoleVerification.js";
 import { PublicDirectory } from "./Utilities/FileUpload.js";
@@ -43,7 +43,7 @@ Server.use(Express.json());
 
 Server.use("/user", commerceRoutes.publicProducts, UserRouter);
 Server.use("/auth", AdminRouter);
-Server.use("/account", AccountRouter);
+Server.use("/account", createAccountRouter(store, commerce));
 Server.use(Express.static(PublicDirectory));
 
 Server.get("/verifyRole/:account_role", VerifyRole, (request, response) => {

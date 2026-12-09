@@ -31,14 +31,19 @@ export function couponCode(value) {
 }
 
 export function totals(lines, coupon, settings) {
-  let subtotal = 0n;
+  let subtotal = 0n, discountable = 0n;
   for (const line of lines) {
-    subtotal += BigInt(integer(line.unit_cents, "Price", 0)) * BigInt(integer(line.quantity, "Quantity", 1, 99));
+    const amount = BigInt(integer(line.unit_cents, "Price", 0)) * BigInt(integer(line.quantity, "Quantity", 1, 99));
+    subtotal += amount;
+    if (line.product_kind !== "membership") discountable += amount;
   }
   const rounded = (amount, points) => (amount * BigInt(integer(points, "Percentage", 0, 10000)) + 5000n) / 10000n;
   if (coupon && !["percent", "fixed"].includes(coupon.kind)) throw new CommerceError(400, "Invalid coupon type.");
-  let discount = coupon ? (coupon.kind === "percent" ? rounded(subtotal, coupon.amount) : BigInt(integer(coupon.amount, "Discount"))) : 0n;
-  discount = discount > subtotal ? subtotal : discount;
+  if (coupon && lines.some((line) => line.product_kind === "membership") && discountable === 0n) {
+    throw new CommerceError(400, "Coupons do not apply to membership fees. Remove the coupon to continue.");
+  }
+  let discount = coupon ? (coupon.kind === "percent" ? rounded(discountable, coupon.amount) : BigInt(integer(coupon.amount, "Discount"))) : 0n;
+  discount = discount > discountable ? discountable : discount;
   const feePoints = settings.fee_enabled ? integer(settings.fee_basis_points, "Fee percentage", 0, 10000) : 0;
   const fixedFee = settings.fee_enabled ? integer(settings.fee_fixed_cents, "Fixed fee", 0, 100000000) : 0;
   const fee = subtotal > discount ? rounded(subtotal - discount, feePoints) + BigInt(fixedFee) : 0n;

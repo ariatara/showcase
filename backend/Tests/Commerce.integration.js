@@ -3,6 +3,44 @@ import assert from "node:assert/strict";
 import { commerceDatabase, seedCommerce, mysqlEnabled } from "./CommerceFixtures.js";
 import { CommerceStore } from "../Utilities/CommerceStore.js";
 
+async function membershipCart(t) {
+  const fixture = await mixedStore(t);
+  await fixture.db.query("UPDATE members SET membership_status='inactive' WHERE id=101");
+  const cart = await fixture.store.cart(101, false);
+  await fixture.db.query(`INSERT INTO commerce_cart_items(cart_id,membership_price_id,member_id,quantity)
+    SELECT ?,id,101,1 FROM membership_prices WHERE category='Adult'`, [cart.id]);
+  return fixture;
+}
+
+test("membership-only carts load for non-members and cleanup removes the profile atomically", { skip: !mysqlEnabled }, async (t) => {
+  const { db, store } = await membershipCart(t);
+  let cart = await store.cart(101, false);
+  assert.equal(cart.cartCount, 1); assert.equal(cart.subtotal_cents, 10000);
+  assert.equal(cart.lines[0].product_kind, "membership"); assert.equal(cart.lines[0].event_id, null);
+  assert.equal(cart.lines[0].first_name, "Member"); assert.equal(cart.lines[0].issue, "");
+  await assert.rejects(store.changeCart(101, "update", { itemId: cart.lines[0].id, quantity: 2, version: 0 }, false), { status: 400 });
+  await assert.rejects(store.changeCart(101, "remove", { itemId: cart.lines[0].id, version: 1 }, false), { status: 409 });
+  await assert.rejects(store.changeCart(102, "remove", { itemId: cart.lines[0].id, version: 0 }, false), { status: 404 });
+  cart = await store.changeCart(101, "remove", { itemId: cart.lines[0].id, version: 0 }, false);
+  assert.equal(cart.cartCount, 0); assert.equal(cart.version, 1);
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM members WHERE id=101"))[0][0].n, 0);
+});
+
+test("membership quotes exclude coupons and change when prices change without granting event eligibility", { skip: !mysqlEnabled }, async (t) => {
+  const { db, store } = await membershipCart(t);
+  assert.equal((await store.context(101)).members.length, 0);
+  await assert.rejects(store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: 0 }), { status: 403 });
+  const quote = await store.quote(101, "", false);
+  await db.query("INSERT INTO commerce_coupons(code,kind,amount) VALUES('FULL','percent',10000)");
+  await assert.rejects(store.quote(101, "FULL", false), { status: 400 });
+  await db.query("UPDATE membership_prices SET price=120 WHERE category='Adult'");
+  assert.notEqual((await store.quote(101, "", false)).hash, quote.hash);
+  await store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 2, version: 0 }, false);
+  const mixed = await store.quote(101, "FULL", false);
+  assert.deepEqual(mixed.amounts, { subtotal: 12450, discount: 450, fee: 0, total: 12000 });
+  assert.equal((await db.query("SELECT COUNT(*) AS n FROM commerce_coupon_redemptions"))[0][0].n, 0);
+});
+
 test("owned multi-event cart enforces versions, eligibility and authoritative pricing", { skip: !mysqlEnabled }, async (t) => {
   const { db, connect } = await commerceDatabase(t);
   await seedCommerce(db);

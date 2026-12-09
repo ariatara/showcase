@@ -2,6 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { cents, dollars, totals, integer, couponCode } from "../Utilities/CommerceMoney.js";
 
+test("membership fees cannot be discounted while fees use the remaining combined balance", () => {
+  const membership = { product_kind: "membership", unit_cents: 10000, quantity: 1 };
+  const event = { product_kind: "non-member", unit_cents: 2000, quantity: 1 };
+  for (const coupon of [{ kind: "percent", amount: 10000 }, { kind: "fixed", amount: 50000 }]) {
+    assert.deepEqual(totals([membership, event], coupon, { fee_enabled: true, fee_basis_points: 290, fee_fixed_cents: 30 }),
+      { subtotal: 12000, discount: 2000, fee: 320, total: 10320 });
+    assert.throws(() => totals([membership], coupon, {}), /not apply to membership/i);
+  }
+  assert.deepEqual(totals([membership], null, {}), { subtotal: 10000, discount: 0, fee: 0, total: 10000 });
+});
+
 test("USD conversion is exact and rejects fractions, exponents, negative and unbounded values", () => {
   assert.equal(cents("10.01"), 1001);
   assert.equal(cents("0.1"), 10);

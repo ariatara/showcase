@@ -2,6 +2,104 @@ import { test, expect } from "@playwright/test";
 import { commerceFixture } from "./CommerceFixtures.js";
 import { expectActionIcon } from "./ActionIconAssertions.js";
 
+test("each membership has one item without quantity display through the drawer, cart and checkout", async ({ page }) => {
+  const state = await commerceFixture(page, { access: "nonmember" });
+  state.lines = [
+    { id: 1, product_kind: "membership", membership_price_id: 3, member_id: 103, name: "Senior membership",
+      first_name: "New", last_name: "Person", membership_category: "Senior", quantity: 1, unit_cents: 7500, issue: "", removable: true },
+    { id: 2, product_kind: "non-member", non_member_product_id: 201, name: "Guest ticket", event_title: "First event",
+      event_url: "gallery_event", quantity: 2, unit_cents: 2000, issue: "" },
+    { id: 3, product_kind: "membership", membership_price_id: 3, member_id: 104, name: "Senior membership",
+      first_name: "Another", last_name: "Person", membership_category: "Senior", quantity: 1, unit_cents: 7500, issue: "", removable: true },
+  ];
+  await page.goto("/shoppingArea");
+  await expect(page.getByRole("heading", { name: "Memberships", exact: true })).toBeVisible();
+  const fee = page.getByRole("article").filter({ hasText: "Membership fee for New Person" });
+  await expect(page.getByRole("article").filter({ hasText: "Senior membership" })).toHaveCount(2);
+  await expect(fee.getByText("Membership fee for New Person", { exact: true })).toBeVisible();
+  await expect(fee.getByText("Category: Senior")).toBeVisible();
+  await expect(fee.getByRole("spinbutton")).toHaveCount(0);
+  await expect(fee.getByRole("button", { name: "Update", exact: true })).toHaveCount(0);
+  await expect(fee.getByRole("img")).toHaveCount(0);
+  await expect(fee).not.toContainText("Event unavailable");
+  await expect(fee).not.toContainText(/Quantity|\beach\b/);
+  await expect(page.getByRole("article").filter({ hasText: "Another Person" })).not.toContainText(/Quantity|\beach\b/);
+  await expect(page.getByRole("spinbutton", { name: "Quantity for Guest ticket" })).toHaveValue("2");
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.getByRole("button", { name: "Shopping cart, 4 items", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
+  await expect(drawer).toBeVisible();
+  const fees = drawer.getByRole("article").filter({ hasText: "Senior membership" });
+  await expect(fees).toHaveCount(2);
+  for (const item of await fees.all()) {
+    await expect(item).not.toContainText(/Quantity|\beach\b/);
+    await expect(item.getByRole("spinbutton")).toHaveCount(0);
+  }
+  await drawer.getByRole("button", { name: "Checkout", exact: true }).click();
+  for (const name of ["New Person", "Another Person"]) await expect(page.getByText(`For ${name}`, { exact: true }).locator("..")).not.toContainText("Quantity");
+  await expect(page.getByText("Quantity 2", { exact: true })).toBeVisible();
+  await expect(page.getByText("Membership fees cannot be discounted.")).toBeVisible();
+  await page.getByLabel("Coupon code").fill("FREE");
+  await page.getByRole("button", { name: "Review total", exact: true }).click();
+  await expect(page.getByText("$150.00", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Pay with PayPal" }).click();
+  await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
+  await expect(page.getByText("Membership remains inactive. Activation is not available yet.")).toBeVisible();
+  for (const name of ["New Person", "Another Person"]) await expect(page.getByText(`For ${name}`, { exact: true }).locator("..")).not.toContainText("Quantity");
+  const membershipItems = Object.values(state.orders)[0].items.filter((item) => item.product_kind === "membership");
+  expect(membershipItems.map((item) => [item.member_id, item.quantity])).toEqual([[103, 1], [104, 1]]);
+  expect(state.lines).toHaveLength(0);
+});
+
+test("a pending membership fee has fixed quantity and cannot be removed", async ({ page }) => {
+  const state = await commerceFixture(page, { access: "nonmember" });
+  state.lines = [{ id: 1, product_kind: "membership", membership_price_id: 1, member_id: 103, name: "Adult membership",
+    first_name: "New", last_name: "Person", membership_category: "Adult", quantity: 1, unit_cents: 10000, issue: "", removable: false }];
+  await page.goto("/shoppingArea");
+  await expect(page.getByRole("button", { name: "Remove", exact: true })).toBeDisabled();
+  await expect(page.getByText(/pending or completed payment/)).toBeVisible();
+  expect(state.writes).toHaveLength(0);
+});
+
+for (const height of [600, 900]) test(`newest cart entries lead their groups and remain visible when the drawer reopens at ${height}px`, async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height });
+  const state = await commerceFixture(page);
+  state.lines = [
+    { id: 1, product_kind: "member", product_id: 102, member_id: 101, name: "Older member ticket", event_title: "Member event", event_url: "member-event", first_name: "Test", last_name: "Member" },
+    { id: 6, product_kind: "membership", membership_price_id: 1, member_id: 104, name: "Newest membership", first_name: "Newest", last_name: "Person", membership_category: "Adult" },
+    { id: 3, product_kind: "non-member", non_member_product_id: 202, name: "Older public ticket", event_title: "Public event", event_url: "public-event" },
+    { id: 2, product_kind: "membership", membership_price_id: 3, member_id: 103, name: "Older membership", first_name: "Older", last_name: "Person", membership_category: "Senior" },
+    { id: 5, product_kind: "non-member", non_member_product_id: 201, name: "Newest public ticket", event_title: "Public event", event_url: "public-event" },
+    { id: 4, product_kind: "member", product_id: 101, member_id: 101, name: "Newest member ticket", event_title: "Member event", event_url: "member-event", first_name: "Test", last_name: "Member" },
+  ].map((line) => ({ ...line, quantity: 1, unit_cents: 500, issue: "", removable: true }));
+  const order = ["Newest membership", "Older membership", "Newest public ticket", "Older public ticket", "Newest member ticket", "Older member ticket"];
+  await page.goto("/shoppingArea");
+  await expect(page.getByRole("article").getByRole("heading")).toHaveText(order);
+  await expect(page.getByRole("region", { name: "Memberships", exact: true }).getByRole("article")).toHaveCount(2);
+  await page.reload();
+  await expect(page.getByRole("article").getByRole("heading")).toHaveText(order);
+  await page.getByRole("button", { name: /^Shopping cart,/ }).click();
+  const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
+  await expect(drawer.getByRole("article").getByRole("heading")).toHaveText(order);
+  const scrolled = await drawer.evaluate((dialog) => {
+    const groups = dialog.querySelector("article").closest("section").parentElement;
+    groups.scrollTop = groups.scrollHeight;
+    dialog.scrollTop = dialog.scrollHeight;
+    return Math.max(groups.scrollTop, dialog.scrollTop);
+  });
+  expect(scrolled).toBeGreaterThan(0);
+  await page.keyboard.press("Escape");
+  state.lines.push({ ...state.lines[4], id: 7, non_member_product_id: 203, name: "Just added ticket" }); state.version++;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await page.getByRole("button", { name: "Shopping cart, 7 items", exact: true }).click();
+  await expect(drawer.getByRole("article").first().getByRole("heading")).toHaveText("Just added ticket");
+  await expect(drawer.getByRole("article").first().getByRole("heading")).toBeInViewport();
+  expect(state.lines.map((line) => line.id)).toEqual([1, 6, 3, 2, 5, 4, 7]);
+});
+
 test("a product changed to a draft has no misleading zero price and can be removed from the cart", async ({ page }) => {
   const state = await commerceFixture(page);
   state.lines = [{ id: 1, product_id: 101, member_id: 101, name: null, event_title: "First event", event_url: "gallery_event",
@@ -87,7 +185,7 @@ test("an existing multi-event member cart still reaches an authoritative confirm
 for (const longTitle of [false, true]) test(`full Cart Summary aligns with the first item with ${longTitle ? "wrapped" : "short"} event names`, async ({ page }) => {
   const state = await commerceFixture(page);
   const firstTitle = longTitle ? "Community celebration with a long event name that wraps across multiple lines in the shopping cart" : "First event";
-  state.lines = [firstTitle, "Second event"].map((event_title, index) => ({ id: index + 1, product_kind: "non-member",
+  state.lines = [firstTitle, "Second event"].map((event_title, index) => ({ id: 2 - index, product_kind: "non-member",
     non_member_product_id: 201 + index, name: `Admission ${index + 1}`, event_title,
     event_url: index ? "second" : "gallery_event", quantity: 1, unit_cents: 500, issue: "" }));
   await page.goto("/shoppingArea");
@@ -209,15 +307,15 @@ test("mixed cart lines retain recipients, pictures and authoritative totals thro
     const fullMember = fullCart.getByRole("article").filter({ hasText: "Member admission" });
     await expect(fullMember.getByText(`Member product for ${recipient}`, { exact: true })).toBeVisible();
     await expect(fullCart.getByText("Non-member product for Test Buyer", { exact: true })).toBeVisible();
-    for (const [index, item] of state.lines.entries()) {
-      const details = fullCart.getByRole("article").nth(index).getByRole("heading", { level: 3 }).locator("..");
+    for (const item of state.lines) {
+      const details = fullCart.getByRole("heading", { level: 3, name: item.name, exact: true }).locator("..");
       await expect(details.locator(":scope > :nth-child(3)")).toHaveText(item.event_title);
     }
     await page.getByRole("button", { name: /^Shopping cart,/ }).click();
     const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
     await expect(drawer.getByRole("link", { name: "View event", exact: true })).toHaveCount(0);
     for (const [index, description] of [[0, `Member product for ${recipient}`], [1, "Non-member product for Test Buyer"]]) {
-      const line = drawer.getByRole("article").nth(index);
+      const line = drawer.getByRole("article").filter({ has: page.getByRole("heading", { name: state.lines[index].name, exact: true }) });
       const details = line.getByRole("heading", { level: 3 }).locator("..");
       await expect(details.locator(":scope > :nth-child(1)")).toHaveText(state.lines[index].name);
       const audience = details.locator(":scope > :nth-child(2)");
@@ -291,7 +389,7 @@ test("mixed cart lines retain recipients, pictures and authoritative totals thro
     await expect(page.locator("body")).toHaveCSS("overflow", "hidden");
     const firstLine = drawer.getByRole("article").first();
     await expect(firstLine.locator("label")).toHaveText("Quantity");
-    await expect(firstLine.getByRole("spinbutton", { name: `Quantity for ${state.lines[0].name}`, exact: true })).toBeVisible();
+    await expect(firstLine.getByRole("spinbutton", { name: `Quantity for ${state.lines.at(-1).name}`, exact: true })).toBeVisible();
     const geometry = await drawer.evaluate((dialog) => {
       const lines = [...dialog.querySelectorAll("article")];
       const first = lines[0].getBoundingClientRect();

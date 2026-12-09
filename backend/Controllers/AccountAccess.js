@@ -1,6 +1,6 @@
 import BCrypt from "bcrypt";
 import DatastoreConnection, { createDatastoreConnection } from "../Utilities/Datastore.js";
-import { createMemberRegistrationHandler, createMemberReadHandler, createMemberUpdateHandler, createMemberDeleteHandler } from "./MemberRegistration.js";
+import { createMemberRegistrationHandler, createMemberReadHandler, createMemberUpdateHandler, createMemberDeleteHandler, createMemberListHandler } from "./MemberRegistration.js";
 
 export const ageGroupsAccountAccess = (request, response) => {
   const SQLQuery = "SELECT * FROM age_groups";
@@ -40,23 +40,7 @@ export const accountDetailsAccountAccess = (request, response) => {
   });
 };
 
-export const accountMembersAccountAccess = (request, response) => {
-  const account_email = request.params.account_email;
-
-  const SQLQuery = "SELECT * FROM members WHERE account_email = ?";
-  DatastoreConnection.query(SQLQuery, [account_email], (error, result) => {
-    if (error) {
-      console.log("Get account members failed: " + error);
-
-      return response.json({
-        Status: false,
-        Error: "Get account members failed.",
-      });
-    }
-
-    return response.json({ Status: true, Result: result });
-  });
-};
+export const accountMembersAccountAccess = createMemberListHandler(() => createDatastoreConnection().promise());
 
 export const registerMemberAccountAccess = createMemberRegistrationHandler(() => createDatastoreConnection().promise());
 export const getMemberAccountAccess = createMemberReadHandler(() => createDatastoreConnection().promise());

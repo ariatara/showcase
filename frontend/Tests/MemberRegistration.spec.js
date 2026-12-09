@@ -5,8 +5,15 @@ import { expectActionIcon } from "./ActionIconAssertions.js";
 const email = "target+members@example.test";
 async function fixture(page, { admin = true, existingMemberRole = false, dashboard = false, accountError = false } = {}) {
   const members = dashboard ? [{ id: 7, account_email: email, first_name: "Existing", last_name: "Member", age_group: "18-45",
-    member_email: "existing@example.test", membership_category: "Adult", membership_date: "2026-01-01" }] : [];
-  const state = { writes: [], members, roles: [{ id: 1, account_role: "Non-member" }], error: "", errorStatus: 409, networkError: false, lookupError: false, accountError, accountReads: 0, memberReadError: false, gate: null };
+    member_email: "existing@example.test", membership_category: "Adult", membership_date: "2026-01-01", membership_status: "active", can_edit: true, can_delete: true }] : [];
+  const state = { writes: [], members, lines: [], version: 0, roles: [{ id: 1, account_role: "Non-member" }], error: "", errorStatus: 409, networkError: false, lookupError: false, accountError, accountReads: 0, memberReadError: false, gate: null };
+  const cart = () => ({ version: state.version, lines: state.lines, cartCount: state.lines.length,
+    subtotal_cents: state.lines.reduce((sum, line) => sum + line.unit_cents, 0) });
+  state.requests = [];
+  if (!(await page.context().cookies()).some((cookie) => cookie.name === "loginToken")) {
+    const payload = Buffer.from(JSON.stringify({ first_name: "Test", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url");
+    await page.context().addCookies([{ name: "loginToken", value: `header.${payload}.signature`, url: "http://127.0.0.1:5174" }]);
+  }
   if (existingMemberRole) state.roles.push({ id: 2, account_role: "Member" });
   await page.addInitScript((roles) => sessionStorage.setItem("loginSession", JSON.stringify({
     expiry: Math.floor(Date.now() / 1000) + 3600, roles,
@@ -16,21 +23,36 @@ async function fixture(page, { admin = true, existingMemberRole = false, dashboa
     const path = decodeURIComponent(new URL(route.request().url()).pathname), method = route.request().method();
     if (path === "/account/commerce/context") return route.fulfill({ json: { Status: true, Result: {
       accountId: 101, members: [], canPurchaseMemberProducts: false, csrf: "test-csrf", paymentsEnabled: false,
-      cart: { version: 0, lines: [], subtotal_cents: 0 }, cartCount: 0,
+      cart: cart(), cartCount: state.lines.length,
     } } });
     if (["POST", "PUT", "DELETE"].includes(method)) {
+      state.requests.push({ method, csrf: route.request().headers()["x-commerce-csrf"], body: route.request().postDataJSON() });
       const body = method === "DELETE" ? null : route.request().postDataJSON(); state.writes.push({ path, body });
       if (state.gate) await state.gate;
       if (state.networkError) return route.abort("failed");
       if (state.error) return route.fulfill({ status: state.errorStatus, json: { Status: false, Error: state.error } });
-      if (method === "DELETE" && path === "/account/members/7") state.members = state.members.filter((member) => member.id !== 7);
+      let result = { id: 1 };
+      if (method === "DELETE" && path.startsWith("/account/members/")) {
+        const id = Number(path.split("/").at(-1));
+        state.members = state.members.filter((member) => member.id !== id);
+        state.lines = state.lines.filter((line) => line.member_id !== id); state.version++;
+        result = { id, cart: cart() };
+      }
       else if (method === "PUT" && path === "/account/members/7") Object.assign(state.members[0], body);
       else if (path === "/account/registerMember") {
-        state.members.push({ ...body, id: state.members.length + 1, membership_date: "2026-11-24" });
-        if (!state.roles.some((role) => role.account_role === "Member")) state.roles.push({ id: 2, account_role: "Member" });
+        const id = Math.max(0, ...state.members.map((member) => member.id)) + 1;
+        state.members.push({ ...body, id, membership_date: "2026-11-24", membership_status: admin ? "active" : "inactive", can_edit: admin, can_delete: true });
+        if (admin && !state.roles.some((role) => role.account_role === "Member")) state.roles.push({ id: 2, account_role: "Member" });
+        if (!admin) {
+          state.lines.push({ id, product_kind: "membership", membership_price_id: body.membership_category === "Senior" ? 3 : 1,
+            member_id: id, first_name: body.first_name, last_name: body.last_name, membership_category: body.membership_category,
+            name: `${body.membership_category} membership`, quantity: 1, unit_cents: body.membership_category === "Senior" ? 7500 : 10000, issue: "", removable: true });
+          state.version++;
+        }
+        result = { id, membership_status: admin ? "active" : "inactive", ...(!admin ? { cart: cart() } : {}) };
       } else if (path === "/auth/addAccountRole/") state.roles.push({ id: 3, account_role: body.account_role });
       else throw new Error(`Unexpected member registration write: ${path}`);
-      return route.fulfill({ json: { Status: true, Result: { id: 1 } } });
+      return route.fulfill({ json: { Status: true, Result: result } });
     }
     if (state.lookupError && path === "/account/ageGroups") return route.fulfill({ status: 503, json: { Status: false, Error: "Member options are temporarily unavailable." } });
     if (path === `/account/accountDetails/${email}`) {
@@ -44,7 +66,7 @@ async function fixture(page, { admin = true, existingMemberRole = false, dashboa
     else if (path === "/account/membershipCategories") result = [{ id: 1, category: "Adult" }, { id: 2, category: "Senior" }];
     else if (path === `/auth/accountRoles/${email}`) result = state.roles;
     else if (path === `/account/accountDetails/${email}`) result = [{ first_name: "Target", last_name: "Account", account_email: email }];
-    else if (path === `/account/${email}/accountMembers`) result = state.members;
+    else if (path === `/account/${email}/accountMembers` || path === "/auth/members") result = state.members;
     else if (path === "/account/members/7") result = state.members[0];
     else throw new Error(`Unexpected member registration read: ${path}`);
     await route.fulfill({ json: { Status: true, Result: result } });
@@ -397,6 +419,8 @@ for (const width of [390, 1440]) test(`Register Member matches Create Account st
   expect(await card.getByText("First Name", { exact: true }).evaluate(appearance)).toEqual(reference.label);
   expect(await card.getByLabel("First Name", { exact: true }).evaluate(appearance)).toEqual(reference.input);
   const register = card.getByRole("button", { name: "Add Member", exact: true });
+  await expect(register).toBeDisabled();
+  await enterMember(card);
   await expect(register).toBeEnabled();
   expect(await register.evaluate(appearance)).toEqual(reference.button);
   await expectActionIcon(register, "person-plus");
@@ -426,7 +450,8 @@ for (const [width, height] of [[1440, 900], [1366, 768], [1280, 720], [1280, 600
     const heading = page.getByRole("heading", { name: "Add Member Details", exact: true });
     const card = heading.locator("..");
     const register = card.getByRole("button", { name: "Add Member", exact: true });
-    await expect(register).toBeEnabled();
+    await expect(register).toBeDisabled();
+    await expect(card.getByLabel("First Name", { exact: true })).toBeEnabled();
     await expect.soft(heading).toHaveCSS("text-align", "center");
     const headingBounds = await heading.boundingBox();
     const accountLabelBounds = await card.getByText("Account Email", { exact: true }).boundingBox();
@@ -460,18 +485,147 @@ for (const [width, height] of [[1440, 900], [1366, 768], [1280, 720], [1280, 600
   });
 }
 
-test("account-holder registration keeps the shared fields and returns to its account dashboard", async ({ page }) => {
+test("account-holder registration requires valid details and opens the cart drawer without navigation", async ({ page }) => {
   const state = await fixture(page, { admin: false });
   await expect(page.getByRole("heading", { name: "Add Member Details", exact: true })).toBeVisible();
   await expect(page.getByRole("link", { name: /Register Member$/ })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeDisabled();
   for (const label of ["First Name", "Last Name", "Member Email"]) await expect(page.getByLabel(label, { exact: true })).toHaveValue("");
   await enterMember(page);
+  await page.getByLabel("First Name", { exact: true }).fill("   ");
+  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeDisabled();
+  await page.getByLabel("First Name", { exact: true }).fill("New");
+  await page.getByLabel("Member Email", { exact: true }).fill("invalid-email");
+  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeDisabled();
+  await page.getByLabel("Member Email", { exact: true }).fill("person@invalid..example");
+  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeDisabled();
+  await page.getByLabel("Member Email", { exact: true }).fill("person@example.test");
+  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeEnabled();
+  let release;
+  state.gate = new Promise((resolve) => { release = resolve; });
   await page.getByRole("button", { name: "Add Member", exact: true }).click();
+  const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
+  await expect(page.getByRole("button", { name: "Saving...", exact: true })).toBeDisabled();
+  await expect(drawer).toBeHidden();
+  await expect(page.getByLabel("First Name", { exact: true })).toHaveValue("New");
+  await expect(page.getByLabel("Member Email", { exact: true })).toHaveValue("person@example.test");
+  release();
+  await expect(drawer).toBeVisible();
+  await expect(page).toHaveURL(/\/registerMember$/);
+  await expect(page.getByRole("heading", { name: "Your shopping cart", exact: true })).toHaveCount(0);
+  await expect(drawer.getByRole("article")).toContainText("Senior membership");
+  await expect(drawer.getByRole("article")).toContainText("$75.00");
+  await drawer.getByRole("button", { name: "Close cart", exact: true }).click();
+  await expect(drawer).toBeHidden();
+  for (const label of ["First Name", "Last Name", "Member Email", "Age Group", "Membership Category"]) {
+    await expect(page.getByLabel(label, { exact: true })).toHaveValue("");
+  }
+  await expect(page.getByLabel("Account Email", { exact: true })).toHaveValue(email);
+  await expect(page.getByLabel("First Name", { exact: true })).toBeFocused();
+  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Shopping cart, 1 item", exact: true })).toBeVisible();
+  await page.goto(`/accountDashboard/${encodeURIComponent(email)}`);
   await expect(page.getByRole("heading", { name: "Member List", exact: true })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "person@example.test" })).toContainText("Senior");
-  await expect(page.getByRole("link", { name: "Edit", exact: true })).toHaveCSS("background-color", "rgb(25, 135, 84)");
+  await expect(page.getByRole("cell", { name: "Inactive", exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
   await expect(page.getByRole("button", { name: "Delete", exact: true })).toHaveCSS("background-color", "rgb(255, 0, 0)");
+  expect(state.writes).toHaveLength(1);
+  expect(state.requests[0].csrf).toBe("test-csrf");
+  expect(state.roles.map((role) => role.account_role)).toEqual(["Non-member"]);
+});
+
+test("the cleared registration form can add another member without changing the first cart item", async ({ page }) => {
+  const state = await fixture(page, { admin: false });
+  const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
+  for (const [index, name] of ["First", "Second"].entries()) {
+    await enterMember(page);
+    await page.getByLabel("First Name", { exact: true }).fill(name);
+    await page.getByLabel("Member Email", { exact: true }).fill(`${name.toLowerCase()}@example.test`);
+    await page.getByRole("button", { name: "Add Member", exact: true }).click();
+    await expect(drawer).toBeVisible();
+    await expect(drawer.getByRole("article")).toHaveCount(index + 1);
+    await expect(drawer.getByRole("article").first()).toContainText(`Membership fee for ${name} Person`);
+    await expect(drawer.getByRole("article").first().getByRole("heading")).toBeInViewport();
+    await drawer.getByRole("button", { name: "Close cart", exact: true }).click();
+    await expect(page.getByLabel("First Name", { exact: true })).toHaveValue("");
+    await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeDisabled();
+  }
+  expect(state.members.map((member) => member.member_email)).toEqual(["first@example.test", "second@example.test"]);
+  expect(state.lines.map((line) => [line.first_name, line.quantity])).toEqual([["First", 1], ["Second", 1]]);
+  expect(state.writes).toHaveLength(2);
+});
+
+test("unpaid Member List deletion sends the cart version and removes both profile and badge count", async ({ page }) => {
+  const state = await fixture(page, { admin: false });
+  await enterMember(page);
+  await page.getByRole("button", { name: "Add Member", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: "Shopping cart", exact: true })).toBeVisible();
+  await page.goto(`/accountDashboard/${encodeURIComponent(email)}`);
+  const row = page.getByRole("row").filter({ hasText: "person@example.test" });
+  await expect(row.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
+  await row.getByRole("button", { name: "Delete", exact: true }).click();
+  const dialog = page.getByRole("alertdialog", { name: "Delete Member", exact: true });
+  await expect(dialog).toContainText("membership fee will also be removed");
+  await dialog.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  expect(state.requests.at(-1)).toEqual({ method: "DELETE", csrf: "test-csrf", body: { cartVersion: 1 } });
+  expect(state.members).toHaveLength(0); expect(state.lines).toHaveLength(0);
+  await page.goto("/shoppingArea");
+  await expect(page.getByText("Your cart is empty.")).toBeVisible();
+});
+
+test("pending or paid inactive memberships disable edits and deletion including direct edit navigation", async ({ page }) => {
+  const state = await fixture(page, { admin: false, dashboard: true });
+  Object.assign(state.members[0], { membership_status: "inactive", can_edit: false, can_delete: false });
+  await page.reload();
+  const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
+  await expect(row).toContainText("Inactive");
+  for (const name of ["Edit", "Delete"]) await expect(row.getByRole("button", { name, exact: true })).toBeDisabled();
+  await expect(row).toContainText("Pending or paid memberships cannot be changed or deleted.");
+  await page.goto(`/accountDashboard/${encodeURIComponent(email)}/editMember/7`);
+  await expect(page.getByRole("alert")).toContainText("Inactive member details cannot be edited");
+  await expect(page.getByRole("button", { name: "Save Changes", exact: true })).toBeDisabled();
+  expect(state.writes).toHaveLength(0);
+});
+
+test("administrator Member List shows inactive status without an enabled edit action", async ({ page }) => {
+  const state = await fixture(page, { dashboard: true });
+  Object.assign(state.members[0], { membership_status: "inactive", can_edit: false, can_delete: false });
+  await page.goto("/adminDashboard/members");
+  const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
+  await expect(row).toContainText("Inactive");
+  await expect(row.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
+  await expect(row.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  expect(state.writes).toHaveLength(0);
+});
+
+test("uncertain registration preserves input and requests review without automatically repeating the write", async ({ page }) => {
+  const state = await fixture(page, { admin: false });
+  await enterMember(page); state.networkError = true;
+  await page.getByRole("button", { name: "Add Member", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Review Member List and your cart before retrying");
+  await expect(page.getByRole("dialog", { name: "Shopping cart", exact: true })).toBeHidden();
+  await expect(page.getByLabel("Member Email", { exact: true })).toHaveValue("person@example.test");
+  await expect(page.getByLabel("First Name", { exact: true })).toHaveValue("New");
+  await expect(page.getByLabel("Membership Category", { exact: true })).toHaveValue("Senior");
+  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeEnabled();
+  expect(state.writes).toHaveLength(1);
+  await expect(page).toHaveURL(/registerMember$/);
+});
+
+test("an old-session registration response never navigates or restores its cart", async ({ page, context }) => {
+  const state = await fixture(page, { admin: false });
+  await enterMember(page);
+  let release; state.gate = new Promise((resolve) => { release = resolve; });
+  await page.getByRole("button", { name: "Add Member", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Saving...", exact: true })).toBeDisabled();
+  await context.clearCookies();
+  release();
+  await expect(page.getByRole("alert").filter({ hasText: "Your session changed" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Shopping cart", exact: true })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Add Member", exact: true })).toBeDisabled();
+  await expect(page).toHaveURL(/registerMember$/);
   expect(state.writes).toHaveLength(1);
 });
 
@@ -490,13 +644,15 @@ test("resizing registration preserves entries and short screens can still reach 
   await register.click();
   const error = page.getByRole("alert");
   await expect(error).toHaveText(state.error);
+  await expect(page.getByRole("dialog", { name: "Shopping cart", exact: true })).toBeHidden();
   await error.scrollIntoViewIfNeeded();
   const navigation = await page.locator("#MainNavigation").boundingBox(), alert = await error.boundingBox();
   expect(alert.y).toBeGreaterThanOrEqual(navigation.y + navigation.height);
   await expect(page.getByLabel("Member Email", { exact: true })).toHaveValue("person@example.test");
   state.error = "";
   await register.click();
-  await expect(page.getByRole("heading", { name: "Member List", exact: true })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: "Shopping cart", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/registerMember$/);
   expect(state.writes).toHaveLength(2);
 });
 

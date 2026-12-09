@@ -2,14 +2,21 @@ import ActionLabel from "../ActionLabel";
 import { useState, useEffect, useRef } from "react";
 import PropTypes from "prop-types";
 import Axios from "axios";
+import { commerceRequest, useCommerceContext } from "../../Utilities/CommerceApi";
 import loginStyle from "../../../css/Login.module.css";
 
 const MemberRegistrationForm = ({ accountEmail, memberId, initialAccount, submitLabel, centeredActions = false, variant = "default", onSuccess, onCancel, onBusyChange, onError }) => {
   const editing = memberId !== undefined;
+  const commerce = useCommerceContext();
   const accountStyle = variant === "account";
   const active = useRef(true);
+  const submitting = useRef(false);
+  const form = useRef(null);
+  const firstNameInput = useRef(null);
+  const [nativeValid, setNativeValid] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [editable, setEditable] = useState(!editing);
   const [error, setError] = useState("");
   const reportError = onError ?? setError;
   const [reload, setReload] = useState(0);
@@ -26,6 +33,7 @@ const MemberRegistrationForm = ({ accountEmail, memberId, initialAccount, submit
     const controller = new AbortController();
     active.current = true;
     setLoading(true); reportError("");
+    setEditable(!editing);
     const detailsUrl = editing ? "http://localhost:3000/account/members/" + encodeURIComponent(memberId) : null;
     Promise.all([
       Axios.get("http://localhost:3000/account/membershipCategories", { signal: controller.signal }),
@@ -48,6 +56,9 @@ const MemberRegistrationForm = ({ accountEmail, memberId, initialAccount, submit
       const initial = profile ? { first_name: profile.first_name, last_name: profile.last_name, member_email: profile.member_email,
         age_group: profile.age_group, membership_category: profile.membership_category } :
         account ? { first_name: account.first_name, last_name: account.last_name, member_email: account.account_email } : {};
+      const canEdit = !editing || profile.membership_status === "active";
+      setEditable(canEdit);
+      if (!canEdit) reportError("Inactive member details cannot be edited. Remove an unpaid membership and register again; pending or paid registrations cannot be changed.");
       setMembershipCategories(categories.data.Result); setAgeGroups(groups.data.Result);
       setMember((current) => {
         const next = { ...current, ...initial };
@@ -62,19 +73,36 @@ const MemberRegistrationForm = ({ accountEmail, memberId, initialAccount, submit
     return () => { active.current = false; controller.abort(); };
   }, [accountEmail, editing, memberId, initialAccount, reload, reportError]);
 
+  useEffect(() => { setNativeValid(Boolean(form.current?.checkValidity())); }, [member, loading, editable]);
+
+  const emailValid = (value) => value.length <= 128 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim());
+  const valid = Object.values(member).every((value) => typeof value === "string" && value.trim()) &&
+    [...member.first_name.trim()].length <= 128 && [...member.last_name.trim()].length <= 128 &&
+    emailValid(member.member_email) && emailValid(accountEmail) &&
+    ageGroups.some((item) => item.group === member.age_group) && membershipCategories.some((item) => item.category === member.membership_category);
+  const ready = !busy && !commerce.busy && !loading && editable && commerce.status === "ready" && Boolean(commerce.csrf) && valid && nativeValid;
+
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (busy || loading) return;
+    if (!ready || submitting.current || !event.currentTarget.checkValidity()) return;
+    const submitter = event.nativeEvent.submitter;
+    submitting.current = true;
     setBusy(true); onBusyChange?.(true); reportError("");
     const message = editing ? "Unable to update member. Please try again." : "Unable to register member. Please try again.";
     try {
-      const result = editing ? await Axios.put("http://localhost:3000/account/members/" + encodeURIComponent(memberId), member) :
-        await Axios.post("http://localhost:3000/account/registerMember", { ...member, account_email: accountEmail });
-      if (!result.data.Status) throw new Error(result.data.Error || message);
-      if (active.current) onSuccess();
+      const details = Object.fromEntries(Object.entries(member).map(([field, value]) => [field, value.trim()]));
+      const result = editing ? await commerceRequest("/account/members/" + encodeURIComponent(memberId), { method: "PUT", body: details, csrf: commerce.csrf }) :
+        await commerce.registerMember({ ...details, account_email: accountEmail });
+      if (active.current) {
+        if (!editing && result.membership_status === "inactive") {
+          setMember({ first_name: "", last_name: "", age_group: "", member_email: "", membership_category: "" });
+          onSuccess(result, firstNameInput.current);
+        } else onSuccess(result, submitter);
+      }
     } catch (failure) {
       if (active.current) reportError(failure.response?.data?.Error || failure.message || message);
     } finally {
+      submitting.current = false;
       if (active.current) { setBusy(false); onBusyChange?.(false); }
     }
   };
@@ -83,10 +111,13 @@ const MemberRegistrationForm = ({ accountEmail, memberId, initialAccount, submit
     <>
       {!onError && error && <p role="alert" className={accountStyle ? "text-warning" : undefined}>{error}</p>}
       {loading && <p role="status">{editing ? "Loading member details..." : "Loading member options..."}</p>}
+      {commerce.status === "error" && <p role="alert">{commerce.error?.message || "Shopping session is unavailable."}
+        <button type="button" onClick={commerce.refresh}><ActionLabel action="refresh">Reload shopping session</ActionLabel></button></p>}
+      {commerce.status === "guest" && <p role="alert">Sign in again to manage members.</p>}
       {!loading && (!membershipCategories.length || !ageGroups.length) &&
         <button type="button" className="btn btn-secondary mb-3" onClick={() => setReload((value) => value + 1)}><ActionLabel action="refresh">{editing ? "Reload details" : "Reload options"}</ActionLabel></button>}
-      <form onSubmit={handleSubmit}>
-        <fieldset className={accountStyle ? "row g-3" : "row g-1 mx-0"} disabled={busy || loading || !membershipCategories.length || !ageGroups.length}>
+      <form ref={form} onSubmit={handleSubmit}>
+        <fieldset className={accountStyle ? "row g-3" : "row g-1 mx-0"} disabled={busy || commerce.busy || loading || !editable || !membershipCategories.length || !ageGroups.length}>
           <div className="col-12">
             <label htmlFor="account_email" className="form-label">
               Account Email
@@ -107,6 +138,7 @@ const MemberRegistrationForm = ({ accountEmail, memberId, initialAccount, submit
               type="text"
               className="form-control rounded-0"
               id="first_name"
+              ref={firstNameInput}
               value={member.first_name}
               placeholder="Enter First Name"
               required
@@ -197,7 +229,7 @@ const MemberRegistrationForm = ({ accountEmail, memberId, initialAccount, submit
         </fieldset>
         <div className={accountStyle ? "text-center mt-3" : centeredActions ? "d-flex justify-content-center align-items-center gap-3 my-3" : undefined}>
           <button type="submit" className={accountStyle ? `${loginStyle.loginButton} my-2` : centeredActions ? "btn btn-success" : "btn btn-success w-100 rounded-0 my-3"}
-            disabled={busy || loading || !membershipCategories.length || !ageGroups.length}>
+            disabled={!ready}>
             <ActionLabel action={editing ? "save" : "register"}>{busy ? "Saving..." : submitLabel ?? (editing ? "Save Changes" : "Register Member")}</ActionLabel>
           </button>
           {onCancel && <button type="button" className="btn btn-secondary" disabled={busy} onClick={onCancel}><ActionLabel action="cancel">Cancel</ActionLabel></button>}

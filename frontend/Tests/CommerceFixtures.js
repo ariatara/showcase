@@ -23,7 +23,8 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
     subtotal_cents: state.lines.some((line) => line.unit_cents == null) ? null : state.lines.reduce((sum, line) => sum + line.quantity * line.unit_cents, 0) });
   const quote = (coupon = "") => {
     const current = cart(), subtotal = current.subtotal_cents ?? 0;
-    const discount = coupon === "FREE" ? subtotal : 0;
+    const discount = coupon === "FREE" ? state.lines.filter((line) => line.product_kind !== "membership")
+      .reduce((sum, line) => sum + line.quantity * (line.unit_cents ?? 0), 0) : 0;
     const fee = subtotal > discount ? state.feeFixedCents || 0 : 0;
     const amounts = { subtotal, discount, fee, total: subtotal - discount + fee };
     return { cart: current, amounts, coupon: coupon ? { code: coupon } : null,
@@ -100,6 +101,7 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
     if (path.endsWith("/checkout/quote")) {
       if (state.quoteError) return fail(409, state.quoteError);
       if (!state.lines.length) return fail(400, "Your cart is empty.");
+      if (body.coupon && state.lines.every((line) => line.product_kind === "membership")) return fail(400, "Coupons do not apply to membership fees.");
       return ok(quote(body.coupon));
     }
     const id = "11111111-1111-4111-8111-111111111111";
@@ -111,7 +113,7 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
       if (!free && !state.paymentsEnabled) return fail(503, "Purchasing is not enabled.");
       state.orders[id] = { id, paymentMethod: free ? "none" : "paypal", status: free ? "completed" : "awaiting_approval",
         amounts: current.amounts, items: state.lines.map((line) => ({ ...line, cartItemId: line.id,
-          eventTitle: line.event_title, memberName: line.member_id ? `${line.first_name} ${line.last_name}` : null })),
+          eventTitle: line.event_title, membershipCategory: line.membership_category, memberName: line.member_id ? `${line.first_name} ${line.last_name}` : null })),
         approvalUrl: free ? null : "https://www.sandbox.paypal.com/checkoutnow?token=test" };
       requestKeys.set(body.key, id);
       if (free) consume(state.orders[id]);

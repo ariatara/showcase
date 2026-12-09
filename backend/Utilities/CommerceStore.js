@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { cents, integer, couponCode, totals, CommerceError } from "./CommerceMoney.js";
 import { productIdentity, productReference, lockProducts, requireProduct, requireRecipient, eligibleMember } from "./ProductCommerce.js";
+import { requireMembership, removeUnpaidMembership } from "./MembershipCommerce.js";
 
 export const hash = (value) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 export const utcDate = (value) => value instanceof Date ? value : new Date(String(value).replace(" ", "T") + (/[Zz]|[+-]\d\d:\d\d$/.test(String(value)) ? "" : "Z"));
@@ -24,7 +25,10 @@ export class CommerceStore {
         throw new CommerceError(409, "Another request changed this purchase. Refresh and retry.");
       }
       throw error;
-    } finally { await db.end(); }
+    } finally {
+      try { await db.end(); }
+      catch (error) { console.error("Commerce connection close failed:", error.code || "UNKNOWN"); }
+    }
   }
 
   async account(db, id, role = "Member") {
@@ -49,7 +53,7 @@ export class CommerceStore {
     return this.transaction(async (db) => {
       const account = await this.buyer(db, id, memberClaim);
       const [members] = account.canPurchaseMemberProducts ? await db.query(`SELECT id,first_name,last_name,membership_category FROM members
-        WHERE account_email=? ORDER BY id LIMIT 201`, [account.account_email]) : [[]];
+        WHERE account_email=? AND membership_status='active' ORDER BY id LIMIT 201`, [account.account_email]) : [[]];
       if (members.length > 200) throw new CommerceError(409, "This account exceeds the supported member selection limit.");
       const cart = await this.loadCart(db, account);
       const [[pending]] = await db.query(`SELECT id FROM commerce_orders WHERE account_id=?
@@ -92,24 +96,31 @@ export class CommerceStore {
   async loadCart(db, account) {
     await db.query("INSERT INTO commerce_carts(account_id) VALUES(?) ON DUPLICATE KEY UPDATE account_id=account_id", [account.id]);
     const [[cart]] = await db.query("SELECT id,version FROM commerce_carts WHERE account_id=? FOR UPDATE", [account.id]);
-    const [items] = await db.query(`SELECT c.*,IF(c.product_id IS NULL,'non-member','member') AS product_kind,
-      COALESCE(p.name,n.name) AS name,COALESCE(p.type,n.type) AS type,COALESCE(p.image_name,n.image_name) AS image_name,
-      p.target,COALESCE(p.price,n.price) AS price,COALESCE(p.version,n.version) AS current_version,
+    const [items] = await db.query(`SELECT c.*,IF(c.membership_price_id IS NOT NULL,'membership',IF(c.product_id IS NULL,'non-member','member')) AS product_kind,
+      COALESCE(p.name,n.name,CONCAT(mp.category,' membership')) AS name,COALESCE(p.type,n.type) AS type,COALESCE(p.image_name,n.image_name) AS image_name,
+      p.target,COALESCE(p.price,n.price,mp.price) AS price,COALESCE(p.version,n.version) AS current_version,
       COALESCE(p.inventory,n.inventory) AS inventory,COALESCE(p.active,n.active) AS active,
       COALESCE(p.is_draft,n.is_draft) AS is_draft,COALESCE(p.event_date,n.event_date) AS event_date,
       e.id AS event_id,e.url AS event_url,e.event_title,e.published,
-      m.first_name,m.last_name,m.membership_category,m.account_email,
+      m.first_name,m.last_name,m.membership_category,m.account_email,m.membership_status,m.member_email,
+      mp.price AS membership_price,
+      mp.category=m.membership_category AS matching_membership_category,
+      EXISTS(SELECT 1 FROM commerce_order_items oi JOIN commerce_orders o ON o.id=oi.order_id
+        WHERE oi.member_id=c.member_id AND oi.membership_price_id IS NOT NULL AND
+          o.status NOT IN ('cancelled','expired','failed')) AS membership_payment_locked,
       COALESCE((SELECT SUM(oi.quantity) FROM commerce_order_items oi JOIN commerce_reservations r
         ON r.order_id=oi.order_id AND (r.product_id=oi.product_id OR r.non_member_product_id=oi.non_member_product_id)
         WHERE oi.cart_item_id=c.id AND r.state='active'),0) AS held_for_line,
       COALESCE((SELECT SUM(r.quantity) FROM commerce_reservations r
         WHERE (r.product_id=c.product_id OR r.non_member_product_id=c.non_member_product_id) AND r.state='active'),0) AS reserved
       FROM commerce_cart_items c LEFT JOIN member_products p ON p.id=c.product_id
-      LEFT JOIN non_member_products n ON n.id=c.non_member_product_id JOIN events e ON e.url=COALESCE(p.event_url,n.event_url)
-      LEFT JOIN members m ON m.id=c.member_id WHERE c.cart_id=? ORDER BY product_kind,COALESCE(p.id,n.id),c.id LIMIT 51`, [cart.id]);
+      LEFT JOIN non_member_products n ON n.id=c.non_member_product_id LEFT JOIN events e ON e.url=COALESCE(p.event_url,n.event_url)
+      LEFT JOIN membership_prices mp ON mp.id=c.membership_price_id
+      LEFT JOIN members m ON m.id=c.member_id WHERE c.cart_id=? ORDER BY product_kind,COALESCE(p.id,n.id,mp.id),c.id LIMIT 51`, [cart.id]);
     if (items.length > 50) throw new CommerceError(409, "This cart exceeds the supported line limit.");
     const quantities = new Map(), credits = new Map();
     for (const item of items) {
+      if (item.product_kind === "membership") continue;
       const key = productReference(item).key;
       quantities.set(key, (quantities.get(key) || 0) + item.quantity);
       credits.set(key, (credits.get(key) || 0) + Number(item.held_for_line));
@@ -117,6 +128,16 @@ export class CommerceStore {
     cart.lines = items.map((row) => {
       const { account_email, price, reserved, inventory, active, is_draft, published, held_for_line, ...item } = row;
       const member = item.product_kind === "member", key = productReference(item).key;
+      if (item.product_kind === "membership") {
+        const owned = account_email === account.account_email;
+        const valid = Number.isSafeInteger(item.membership_price) && item.membership_price >= 0;
+        return { ...item, first_name: owned ? item.first_name : null, last_name: owned ? item.last_name : null,
+          member_email: owned ? item.member_email : null, membership_category: owned ? item.membership_category : null,
+          unit_cents: valid ? cents(item.membership_price) : null, available: null, changed: false,
+          removable: !item.membership_payment_locked,
+          issue: !owned || item.membership_status !== "inactive" || !item.matching_membership_category
+            ? "Membership is no longer available for this account." : !valid ? "Membership pricing is unavailable." : "" };
+      }
       if (member && !account.canPurchaseMemberProducts) {
         return { id: item.id, cart_id: item.cart_id, product_id: item.product_id, non_member_product_id: null,
           product_kind: "member", member_id: item.member_id, version: item.version, quantity: item.quantity,
@@ -131,7 +152,7 @@ export class CommerceStore {
           quantities.get(key) > inventory - Number(reserved) + credits.get(key) ? "Insufficient available inventory." : "",
         changed: item.product_version !== item.current_version };
       if (member && account_email !== account.account_email) {
-        line.first_name = null; line.last_name = null; line.membership_category = null;
+        line.first_name = null; line.last_name = null; line.membership_category = null; line.member_email = null;
       }
       return line;
     });
@@ -187,9 +208,14 @@ export class CommerceStore {
         const identity = productReference(item);
         affectedKeys.add(identity.key);
         if (action !== "remove" && identity.kind === "member" && !account.canPurchaseMemberProducts) throw new CommerceError(403, "Member access is required.");
-        await db.query(`SELECT id FROM ${identity.table} WHERE id=? FOR UPDATE`, [identity.id]);
-        if (action === "remove") await db.query("DELETE FROM commerce_cart_items WHERE id=? AND cart_id=?", [item.id, cart.id]);
-        else await db.query("UPDATE commerce_cart_items SET quantity=?,version=version+1 WHERE id=? AND cart_id=?", [input.quantity, item.id, cart.id]);
+        if (identity.kind === "membership") {
+          if (action !== "remove") throw new CommerceError(400, "Membership quantity is fixed at one. Register another person to add a membership.");
+          await removeUnpaidMembership(db, account, item);
+        } else {
+          await db.query(`SELECT id FROM ${identity.table} WHERE id=? FOR UPDATE`, [identity.id]);
+          if (action === "remove") await db.query("DELETE FROM commerce_cart_items WHERE id=? AND cart_id=?", [item.id, cart.id]);
+          else await db.query("UPDATE commerce_cart_items SET quantity=?,version=version+1 WHERE id=? AND cart_id=?", [input.quantity, item.id, cart.id]);
+        }
       }
       await db.query("UPDATE commerce_carts SET version=version+1 WHERE id=?", [cart.id]);
       const updated = await this.loadCart(db, account);
@@ -208,6 +234,10 @@ export class CommerceStore {
     const invalid = refreshed.lines.find((line) => line.issue);
     if (invalid) throw new CommerceError(409, invalid.issue);
     for (const line of refreshed.lines) {
+      if (line.product_kind === "membership") {
+        await requireMembership(db, account, line);
+        continue;
+      }
       const product = await requireProduct(db, productReference(line));
       if (line.product_kind === "member") {
         try { await requireRecipient(db, account, line.member_id, product.target); }
@@ -234,7 +264,8 @@ export class CommerceStore {
     }
     const amounts = totals(refreshed.lines, coupon, settings);
     const hashInput = { version: cart.version, lines: refreshed.lines.map((line) => [line.product_kind, line.product_id, line.non_member_product_id, line.id, line.version, line.quantity, line.unit_cents,
-      line.current_version, line.member_id, line.event_id, line.event_url, line.target]), settings, coupon };
+      line.current_version, line.member_id, line.event_id, line.event_url, line.target,
+      line.membership_price_id, line.membership_status, line.membership_category]), settings, coupon };
     return { cart: refreshed, settings, coupon, amounts, hash: hash(hashInput) };
   }
 

@@ -73,9 +73,10 @@ test("typed provider SKUs distinguish overlapping catalog IDs and zero totals ne
     body = payload; calls++;
     return { id: "PAYPAL1", links: [{ rel: "approve", href: "https://www.sandbox.paypal.com/checkoutnow?token=PAYPAL1" }] };
   };
-  const order = { ...paymentOrder, items: [paymentOrder.items[0], { ...paymentOrder.items[0], product_id: null, non_member_product_id: 1 }] };
+  const order = { ...paymentOrder, items: [paymentOrder.items[0], { ...paymentOrder.items[0], product_id: null, non_member_product_id: 1 },
+    { product_id: null, membership_price_id: 1, quantity: 1, unit_cents: 10000, snapshot: { name: "Adult membership", product_kind: "membership" } }] };
   await client.create(order);
-  assert.deepEqual(body.purchase_units[0].items.map((item) => item.sku), ["member:1", "non-member:1"]);
+  assert.deepEqual(body.purchase_units[0].items.map((item) => item.sku), ["member:1", "non-member:1", "membership:1"]);
   for (const total_cents of [0, -1, NaN]) {
     await assert.rejects(client.create({ ...order, total_cents }));
     assert.throws(() => client.capture({ ...order, total_cents }));

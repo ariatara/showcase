@@ -16,11 +16,19 @@ test("trusted product identity preserves member compatibility and rejects incons
 
 test("NULL target allows any owned registered member, but never cross-account or unauthorized buyers", () => {
   const buyer = { account_email: "one", canPurchaseMemberProducts: true };
-  const member = { account_email: "one", membership_category: "Adult" };
+  const member = { account_email: "one", membership_category: "Adult", membership_status: "active" };
   assert.equal(eligibleMember(buyer, member, null), true);
   assert.equal(eligibleMember(buyer, member, "Adult"), true);
   assert.equal(eligibleMember(buyer, member, "Senior"), false);
   assert.equal(eligibleMember(buyer, { ...member, account_email: "two" }, null), false);
   assert.equal(eligibleMember({ ...buyer, canPurchaseMemberProducts: false }, member, null), false);
   assert.equal(eligibleMember(buyer, null, null), false);
+  assert.equal(eligibleMember(buyer, { ...member, membership_status: "inactive" }, null), false);
+  assert.equal(eligibleMember(buyer, { ...member, membership_status: undefined }, "Adult"), false);
+});
+
+test("membership references stay distinct and cannot be forged through event-product Add", () => {
+  assert.equal(productReference({ membership_price_id: 7 }).key, "membership:7");
+  assert.throws(() => productReference({ membership_price_id: 7, product_id: 7 }), { status: 400 });
+  assert.throws(() => productIdentity("membership", 7, 3), { status: 400 });
 });

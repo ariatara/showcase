@@ -4,7 +4,7 @@ import { expectActionIcon } from "./ActionIconAssertions.js";
 const tables = [
   { path: "", endpoint: "adminRecords", row: { account_email: "admin@example.test" } },
   { path: "accounts", row: { first_name: "Test", last_name: "Account", account_email: "account@example.test" } },
-  { path: "members", row: { first_name: "Test", last_name: "Member", member_email: "member@example.test" } },
+  { path: "members", row: { first_name: "Test", last_name: "Member", member_email: "member@example.test", membership_status: "active" } },
   { path: "roleTypes", row: { role: "Member" } },
   { path: "ageGroups", row: { group: "18-45" } },
   { path: "membershipCategories", row: { category: "Adult" } },

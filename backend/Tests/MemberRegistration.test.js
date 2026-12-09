@@ -52,9 +52,9 @@ test("registration reports connection failure instead of returning success", asy
 test("registration rolls back storage failures and does not misreport a committed save when closing fails", async () => {
   for (const stage of ["commit", "end"]) {
     const calls = [];
-    const results = [[[ { id: principal.id, account_email: principal.email } ]], [[{ account_role: "Member" }]],
+    const results = [[[ { id: principal.id, account_email: principal.email } ]], [[{ account_role: "Administrator" }]],
       [[{ age_valid: 1, category_valid: 1 }]], [{ affectedRows: 0 }], [{ insertId: 42 }]];
-    const db = { query: async () => results.shift() };
+    const db = { connection: { config: {} }, query: async (sql) => sql.startsWith("SET ") ? [{ affectedRows: 0 }] : results.shift() };
     for (const method of ["beginTransaction", "commit", "rollback", "end"]) db[method] = async () => {
       calls.push(method);
       if (method === stage) throw Object.assign(new Error("Storage failure"), { code: "TEST_STORAGE_FAILURE" });
@@ -69,9 +69,14 @@ test("registration rolls back storage failures and does not misreport a committe
 test("member deletion rolls back failures and reports linked records without claiming success", async () => {
   for (const code of ["ER_ROW_IS_REFERENCED_2", "ECONNRESET"]) {
     const calls = [];
-    const db = { query: async (sql) => {
+    const db = { connection: { config: {} }, query: async (sql) => {
+      if (sql.startsWith("SET ") || sql.startsWith("INSERT INTO commerce_carts")) return [{ affectedRows: 0 }];
+      if (sql.startsWith("SELECT a.id")) return [[{ id: principal.id, account_email: principal.email, first_name: "Test", last_name: "Member" }]];
+      if (sql.startsWith("SELECT id,version")) return [[{ id: 1, version: 0 }]];
+      if (sql.startsWith("SELECT c.*")) return [[]];
+      if (sql.startsWith("SELECT m.id")) return [[{ id: 101, account_email: principal.email, membership_status: "active" }]];
       if (sql.startsWith("DELETE")) throw Object.assign(new Error("Database failure"), { code });
-      return [[{ id: 101, account_email: principal.email }]];
+      assert.fail(`Unexpected member deletion SQL: ${sql}`);
     } };
     for (const method of ["beginTransaction", "commit", "rollback", "end"]) db[method] = async () => { calls.push(method); };
     const result = await invoke(createMemberDeleteHandler(async () => db));

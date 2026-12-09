@@ -27,14 +27,14 @@ export async function commerceDatabase(t, upgrade = false, beforeCommerce) {
   await db.changeUser({ database });
   if (upgrade) {
     await runSql(db, "./Fixtures/EventsBeforePartialSave.mysql.sql", database);
-    if (upgrade === "current" || upgrade === "pre008") await runSql(db, "../../datastore/Migrations/001_events_partial_save.mysql.sql", database);
+    if (["current", "pre008", "pre009", "pre010"].includes(upgrade)) await runSql(db, "../../datastore/Migrations/001_events_partial_save.mysql.sql", database);
   }
   await runSql(db, upgrade ? "./Fixtures/BackendBeforeCommerce.mysql.sql" : "../../datastore/Schema/BackendSchema.mysql.sql", database);
   if (upgrade) {
-    if (upgrade !== "current" && upgrade !== "pre008") await runSql(db, "../../datastore/Migrations/001_events_partial_save.mysql.sql", database);
+    if (!["current", "pre008", "pre009", "pre010"].includes(upgrade)) await runSql(db, "../../datastore/Migrations/001_events_partial_save.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/002_event_templates.mysql.sql", database);
   }
-  if (beforeCommerce && upgrade !== "pre008") await beforeCommerce(db);
+  if (beforeCommerce && !["pre008", "pre009", "pre010"].includes(upgrade)) await beforeCommerce(db);
   if (upgrade) {
     await runSql(db, "../../datastore/Migrations/003_event_commerce.mysql.sql", database);
     await runSql(db, "../../datastore/Migrations/004_non_member_product_editing.mysql.sql", database);
@@ -43,6 +43,10 @@ export async function commerceDatabase(t, upgrade = false, beforeCommerce) {
     await runSql(db, "../../datastore/Migrations/007_optional_member_product_targets.mysql.sql", database);
     if (upgrade === "pre008" && beforeCommerce) await beforeCommerce(db);
     await runSql(db, "../../datastore/Migrations/008_event_product_cart.mysql.sql", database);
+    if (upgrade === "pre009" && beforeCommerce) await beforeCommerce(db);
+    await runSql(db, "../../datastore/Migrations/009_paid_membership_registration.mysql.sql", database);
+    if (upgrade === "pre010" && beforeCommerce) await beforeCommerce(db);
+    await runSql(db, "../../datastore/Migrations/010_membership_status.mysql.sql", database);
   }
   const connect = () => MySQL.createConnection({ ...options, database });
   return { db, connect };

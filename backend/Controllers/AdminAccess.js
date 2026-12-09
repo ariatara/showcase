@@ -279,9 +279,22 @@ export const memberAdminAccess = (request, response) => {
 };
 
 export const editMemberAdminAccess = (request, response) => {
+  DatastoreConnection.query("SELECT membership_status FROM members WHERE id=?", [request.params.id], (error, rows) => {
+    if (error) {
+      console.error("Member edit check failed:", error.code);
+      return response.status(500).json({ Status: false, Error: "Unable to check member status." });
+    }
+    if (!rows.length) return response.status(404).json({ Status: false, Error: "Member not found." });
+    if (rows[0].membership_status !== "active") return response.status(409).json({ Status: false,
+      Error: "Inactive member details cannot be edited. Remove an unpaid membership and register again; pending or paid registrations cannot be changed." });
+    return updateActiveMember(request, response);
+  });
+};
+
+const updateActiveMember = (request, response) => {
   const id = request.params.id;
   const SQLQuery =
-    "UPDATE members set account_email = ?, first_name = ?, last_name = ?, age_group = ?, member_email = ?, member_category = ? WHERE id = ?";
+    "UPDATE members set account_email = ?, first_name = ?, last_name = ?, age_group = ?, member_email = ?, member_category = ? WHERE id = ? AND membership_status='active'";
 
   const memberDetails = [
     request.body.account_email,

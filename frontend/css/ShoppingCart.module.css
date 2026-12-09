@@ -10,6 +10,7 @@
 .eventHeader h2, .summary h2 { color: #fff; font-size: 1.35rem; line-height: 1.3; margin: 0; overflow-wrap: anywhere; }
 .line { display: grid; grid-template-columns: 90px minmax(0, 1fr); align-items: start; gap: 18px; padding: 16px; background: #1e252d; border: 1px solid #53606d; border-radius: 12px; margin: 0 0 12px; min-height: 0; overflow-wrap: anywhere; text-align: left; }
 .line:last-child { margin-bottom: 0; }
+.line.membershipLine { grid-template-columns: minmax(0, 1fr); }
 .line h3 { color: #fff; font-family: inherit; font-size: 1.1rem; line-height: 1.3; margin: 0 0 6px; }
 .line p { padding: 0; margin: 4px 0; line-height: 1.4; }
 .picture { width: 90px; max-width: 100%; min-width: 0; align-self: start; }

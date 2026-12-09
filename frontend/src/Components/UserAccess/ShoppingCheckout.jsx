@@ -69,15 +69,17 @@ function Checkout() {
     {busy && !reviewedQuote && <p role="status">Reviewing order...</p>}
     {reviewedQuote && <>{reviewedQuote.cart.lines.map((line) => {
       const member = line.product_kind !== "non-member";
+      const membership = line.product_kind === "membership";
       const recipient = [line.first_name, line.last_name].filter(Boolean).join(" ");
       return <div className={cartStyles.checkoutLine} key={line.id}>
-        <strong>{line.event_title}: {line.name}</strong>
-        <p>{member ? "Member product" : "Non-Member product"}</p>
+        <strong>{membership ? line.name : `${line.event_title}: ${line.name}`}</strong>
+        <p>{membership ? `Membership fee - ${line.membership_category}` : member ? "Member product" : "Non-Member product"}</p>
         {member && <p>{recipient ? `For ${recipient}` : "Recipient unavailable"}</p>}
-        <p>Quantity {line.quantity}</p>
+        {!membership && <p>Quantity {line.quantity}</p>}
       </div>;
     })}
       <OrderTotals amounts={reviewedQuote.amounts} />
+      {reviewedQuote.cart.lines.some((line) => line.product_kind === "membership") && <p>Membership fees cannot be discounted.</p>}
       {reviewedQuote.coupon && <p>Applied coupon: {reviewedQuote.coupon.code}</p>}
       {free && <p>No payment required. Payment fee waived.</p>}
       {!validTotal && <p role="alert">The order total is unavailable. Review your total again.</p>}
