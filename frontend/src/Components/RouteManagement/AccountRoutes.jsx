@@ -1,10 +1,15 @@
-import { Navigate } from "react-router-dom";
+import { Navigate, useMatch } from "react-router-dom";
+import PropTypes from "prop-types";
 import { ROLES } from "../../Configurations/Roles";
 
 const AccountRoutes = ({ children }) => {
+  const history = useMatch("/accountDashboard/:account_email/viewOrders");
+  const shoppingArea = useMatch("/accountDashboard/:account_email/shoppingArea");
+  const checkout = useMatch("/accountDashboard/:account_email/shoppingCheckout");
+  if (history || shoppingArea || checkout) return children;
   const loginSession = JSON.parse(sessionStorage.getItem("loginSession"));
 
-  const sessionValid = loginSession.expiry * 1000 > Date.now() ? true : false;
+  const sessionValid = loginSession?.expiry * 1000 > Date.now() && Array.isArray(loginSession.roles);
 
   return sessionValid &&
     (loginSession.roles.includes(ROLES.NONMEMBER) ||
@@ -32,4 +37,5 @@ const AccountRoutes = ({ children }) => {
 };
 */
 
+AccountRoutes.propTypes = { children: PropTypes.node.isRequired };
 export default AccountRoutes;

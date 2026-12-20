@@ -1,9 +1,18 @@
 import ActionLabel from "../ActionLabel";
 import { useEffect, useState } from "react";
-import { commerceRequest } from "../../Utilities/CommerceApi";
+import { commerceRequest, usd } from "../../Utilities/CommerceApi";
 import styles from "../../../css/Commerce.module.css";
 
 const emptyCoupon = { code: "", kind: "percent", amount: 1000, active: true, starts_at: "", ends_at: "", max_uses: "", per_account: "" };
+const currencyInput = (cents) => (cents / 100).toFixed(2);
+const feeForm = (fee) => ({ ...fee, fee_enabled: Boolean(fee.fee_enabled), fee_fixed_amount: currencyInput(fee.fee_fixed_cents) });
+function apiCents(value) {
+  const amount = Number(value);
+  if (!String(value).trim() || !Number.isFinite(amount) || amount < 0 || amount > 1000000 || Number(amount.toFixed(2)) !== amount) {
+    throw new Error("Enter a USD amount between 0 and 1,000,000 with at most two decimal places.");
+  }
+  return Math.round(amount * 100);
+}
 export default function CommerceSettings() {
   const [settings, setSettings] = useState(), [csrf, setCsrf] = useState(""), [coupons, setCoupons] = useState([]);
   const [next, setNext] = useState(), [coupon, setCoupon] = useState(emptyCoupon), [error, setError] = useState(""), [message, setMessage] = useState(""), [busy, setBusy] = useState(false);
@@ -11,17 +20,17 @@ export default function CommerceSettings() {
     setError("");
     try {
       const [fee, list] = await Promise.all([commerceRequest("/auth/commerce/settings"), commerceRequest("/auth/commerce/coupons")]);
-      setSettings({ ...fee, fee_enabled: Boolean(fee.fee_enabled) }); setCsrf(fee.csrf); setCoupons(list.coupons); setNext(list.next);
+      setSettings(feeForm(fee)); setCsrf(fee.csrf); setCoupons(list.coupons); setNext(list.next);
     } catch (failure) { setError(failure.message); }
   };
   useEffect(() => { load(); }, []);
   const saveFee = async (event) => {
     event.preventDefault(); setBusy(true); setError(""); setMessage("");
     try {
-      setSettings(await commerceRequest("/auth/commerce/settings", { method: "PUT", csrf, body: {
+      setSettings(feeForm(await commerceRequest("/auth/commerce/settings", { method: "PUT", csrf, body: {
         version: settings.version, fee_enabled: Boolean(settings.fee_enabled), fee_basis_points: Number(settings.fee_basis_points),
-        fee_fixed_cents: Number(settings.fee_fixed_cents),
-      } }));
+        fee_fixed_cents: apiCents(settings.fee_fixed_amount),
+      } })));
       setMessage("Payment fee saved.");
     } catch (failure) { setError(failure.message); } finally { setBusy(false); }
   };
@@ -30,7 +39,7 @@ export default function CommerceSettings() {
     const timestamp = (value) => value ? new Date(value).toISOString() : null;
     try {
       const saved = await commerceRequest(`/auth/commerce/coupons${coupon.id ? "/" + coupon.id : ""}`, {
-        method: coupon.id ? "PUT" : "POST", csrf, body: { ...coupon, amount: Number(coupon.amount), active: Boolean(coupon.active),
+        method: coupon.id ? "PUT" : "POST", csrf, body: { ...coupon, amount: coupon.kind === "fixed" ? apiCents(coupon.amount) : Number(coupon.amount), active: Boolean(coupon.active),
           starts_at: timestamp(coupon.starts_at), ends_at: timestamp(coupon.ends_at),
           max_uses: coupon.max_uses === "" ? null : Number(coupon.max_uses),
           per_account: coupon.per_account === "" ? null : Number(coupon.per_account),
@@ -46,7 +55,8 @@ export default function CommerceSettings() {
       const date = new Date(value);
       return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     };
-    setCoupon({ ...item, active: Boolean(item.active), starts_at: localDate(item.starts_at), ends_at: localDate(item.ends_at),
+    setCoupon({ ...item, amount: item.kind === "fixed" ? currencyInput(item.amount) : item.amount,
+      active: Boolean(item.active), starts_at: localDate(item.starts_at), ends_at: localDate(item.ends_at),
       max_uses: item.max_uses ?? "", per_account: item.per_account ?? "" });
   };
   const more = async () => {
@@ -61,18 +71,19 @@ export default function CommerceSettings() {
     {message && <p role="status">{message}</p>}
     {!settings && !error && <p>Loading settings...</p>}
     {settings && <form onSubmit={saveFee}><fieldset disabled={busy}><legend>Payment fee</legend>
-      <p>The buyer sees this charge separately. It is not a statement of PayPal&apos;s processing cost. 100 basis points = 1%; 100 cents = $1.</p>
+      <p>The buyer sees this charge separately. It is not a statement of PayPal&apos;s processing cost. 100 basis points = 1%.</p>
       <label><input type="checkbox" checked={Boolean(settings.fee_enabled)} onChange={(event) => setSettings({ ...settings, fee_enabled: event.target.checked })} /> Enable payment fee</label>
       <label>Percentage (basis points)<input type="number" min="0" max="10000" step="1" required value={settings.fee_basis_points}
         onChange={(event) => setSettings({ ...settings, fee_basis_points: event.target.value })} /></label>
-      <label>Fixed fee (USD cents)<input type="number" min="0" max="100000000" step="1" required value={settings.fee_fixed_cents}
-        onChange={(event) => setSettings({ ...settings, fee_fixed_cents: event.target.value })} /></label><button><ActionLabel action="save">Save payment fee</ActionLabel></button>
+      <label>Fixed fee (USD)<input type="number" min="0" max="1000000" step="0.01" required value={settings.fee_fixed_amount}
+        onChange={(event) => setSettings({ ...settings, fee_fixed_amount: event.target.value })} /></label><button><ActionLabel action="save">Save payment fee</ActionLabel></button>
     </fieldset></form>}
     <form onSubmit={saveCoupon}><fieldset disabled={busy || !settings}><legend>{coupon.id ? "Edit coupon" : "New coupon"}</legend>
       <label>Code<input maxLength={32} pattern="[A-Za-z0-9_-]+" required value={coupon.code} onChange={(event) => setCoupon({ ...coupon, code: event.target.value.toUpperCase() })} /></label>
-      <label>Discount type<select value={coupon.kind} onChange={(event) => setCoupon({ ...coupon, kind: event.target.value })}>
-        <option value="percent">Percentage (basis points)</option><option value="fixed">Fixed USD (cents)</option></select></label>
-      <label>Discount amount<input type="number" min="1" max={coupon.kind === "percent" ? 10000 : 100000000} required value={coupon.amount}
+      <label>Discount type<select value={coupon.kind} onChange={(event) => setCoupon({ ...coupon, kind: event.target.value, amount: "" })}>
+        <option value="percent">Percentage (basis points)</option><option value="fixed">Fixed USD</option></select></label>
+      <label>Discount amount<input type="number" min={coupon.kind === "percent" ? 1 : 0.01} max={coupon.kind === "percent" ? 10000 : 1000000}
+        step={coupon.kind === "percent" ? 1 : 0.01} required value={coupon.amount}
         onChange={(event) => setCoupon({ ...coupon, amount: event.target.value })} /></label>
       <label><input type="checkbox" checked={coupon.active} onChange={(event) => setCoupon({ ...coupon, active: event.target.checked })} /> Active coupon</label>
       <label>Starts (local time)<input type="datetime-local" value={coupon.starts_at} onChange={(event) => setCoupon({ ...coupon, starts_at: event.target.value })} /></label>
@@ -81,7 +92,7 @@ export default function CommerceSettings() {
       <label>Per-account limit (blank for unlimited)<input type="number" min="1" value={coupon.per_account} onChange={(event) => setCoupon({ ...coupon, per_account: event.target.value })} /></label>
       <button><ActionLabel action="save">Save coupon</ActionLabel></button>{coupon.id && <button type="button" onClick={() => setCoupon(emptyCoupon)}><ActionLabel action="add">New coupon</ActionLabel></button>}
     </fieldset></form>
-    <h2>Coupons</h2>{coupons.map((item) => <p key={item.id}><strong>{item.code}</strong> / {item.kind} / {item.amount} {item.kind === "percent" ? "basis points" : "cents"} / {item.active ? "Active" : "Inactive"} <button className="btn btn-success" onClick={() => edit(item)} disabled={busy}><ActionLabel action="edit">Edit {item.code}</ActionLabel></button></p>)}
+    <h2>Coupons</h2>{coupons.map((item) => <p key={item.id}><strong>{item.code}</strong> / {item.kind} / {item.kind === "percent" ? `${item.amount} basis points` : usd(item.amount)} / {item.active ? "Active" : "Inactive"} <button className="btn btn-success" onClick={() => edit(item)} disabled={busy}><ActionLabel action="edit">Edit {item.code}</ActionLabel></button></p>)}
     {next && <button onClick={more}><ActionLabel action="next">More coupons</ActionLabel></button>}
   </div>;
 }

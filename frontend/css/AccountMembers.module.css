@@ -12,3 +12,13 @@
 .panel table {
   --bs-table-color: rgba(var(--bs-orangered-rgb), var(--bs-text-opacity, 1));
 }
+
+.panelHeader {
+  position: relative;
+}
+
+.refresh {
+  position: absolute;
+  top: 0;
+  right: 0;
+}

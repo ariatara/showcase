@@ -39,18 +39,24 @@ test("each membership has one item without quantity display through the drawer, 
     await expect(item.getByRole("spinbutton")).toHaveCount(0);
   }
   await drawer.getByRole("button", { name: "Checkout", exact: true }).click();
-  for (const name of ["New Person", "Another Person"]) await expect(page.getByText(`For ${name}`, { exact: true }).locator("..")).not.toContainText("Quantity");
+  for (const name of ["New Person", "Another Person"]) {
+    const item = page.getByRole("article").filter({ hasText: `Membership fee for ${name}` });
+    await expect(item.getByText("Category: Senior")).toBeVisible();
+    await expect(item.getByText("Line total: $75.00")).toBeVisible();
+    await expect(item).not.toContainText(/Quantity|\beach\b|No image/);
+  }
   await expect(page.getByText("Quantity 2", { exact: true })).toBeVisible();
   await expect(page.getByText("Membership fees cannot be discounted.")).toBeVisible();
-  await page.getByLabel("Coupon code").fill("FREE");
-  await page.getByRole("button", { name: "Review total", exact: true }).click();
-  await expect(page.getByText("$150.00", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Pay with PayPal" }).click();
+  await expect(page.getByLabel("Coupon code")).toHaveCount(0);
+  await expect(page.getByText("Coupon discount")).toHaveCount(0);
+  await expect(page.getByText("Total (USD)", { exact: true }).locator("+ dd")).toHaveText("$190.00");
+  await page.getByRole("button", { name: "Complete Payment" }).click();
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
+  await expect(page.getByRole("img", { name: /Sale QR code/ })).toBeVisible();
   await expect(page.getByText("Membership remains inactive. Activation is not available yet.")).toBeVisible();
   for (const name of ["New Person", "Another Person"]) await expect(page.getByText(`For ${name}`, { exact: true }).locator("..")).not.toContainText("Quantity");
   const membershipItems = Object.values(state.orders)[0].items.filter((item) => item.product_kind === "membership");
-  expect(membershipItems.map((item) => [item.member_id, item.quantity])).toEqual([[103, 1], [104, 1]]);
+  expect(membershipItems.map((item) => [item.memberName, item.quantity])).toEqual([["New Person", 1], ["Another Person", 1]]);
   expect(state.lines).toHaveLength(0);
 });
 
@@ -120,7 +126,7 @@ for (const access of ["guest", "nonmember"]) test(`${access} cannot see member p
   await expect(page.getByRole("heading", { name: "Guest ticket", exact: true })).toBeVisible();
   await expect(page.getByRole("tab", { name: "Member Products", exact: true })).toHaveCount(0);
   expect(state.catalogReads).toBe(0);
-  if (access === "guest") await expect(page.getByRole("button", { name: "Add to cart" })).toHaveCount(0);
+  if (access === "guest") await expect(page.getByRole("button", { name: "Add to Cart" })).toHaveCount(0);
 });
 
 test("an existing multi-event member cart still reaches an authoritative confirmation", async ({ page }, testInfo) => {
@@ -172,9 +178,9 @@ test("an existing multi-event member cart still reaches an authoritative confirm
   await expect(page).toHaveURL(/\/shoppingCheckout$/);
   await expect(page.getByText("$30.25", { exact: true })).toHaveCount(2);
   await page.screenshot({ path: testInfo.outputPath("checkout.png"), fullPage: true });
-  await expectActionIcon(page.getByRole("button", { name: "Pay with PayPal" }), "credit-card");
-  await expectActionIcon(page.getByRole("link", { name: "Back to cart" }), "arrow-left");
-  await page.getByRole("button", { name: "Pay with PayPal" }).click();
+  await expectActionIcon(page.getByRole("button", { name: "Complete Payment" }), "credit-card");
+  await expectActionIcon(page.getByRole("button", { name: "Back To Cart" }), "arrow-left");
+  await page.getByRole("button", { name: "Complete Payment" }).click();
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("confirmation.png"), fullPage: true });
   expect(state.captures).toBeGreaterThan(0);
@@ -223,6 +229,41 @@ for (const longTitle of [false, true]) test(`full Cart Summary aligns with the f
   await page.getByRole("article").getByRole("button", { name: "Remove", exact: true }).click();
   await expect(page.getByText("Your cart is empty.")).toBeVisible();
   await expect(summary).toBeVisible();
+});
+
+test("checkout shows the cart's event details and quoted prices without editing controls", async ({ page }) => {
+  const state = await commerceFixture(page);
+  state.lines = [
+    { id: 1, product_kind: "member", name: "Member admission", image_name: "portrait.png", first_name: "Test",
+      last_name: "Member", event_title: "First event", event_date: "2026-04-01", quantity: 2, unit_cents: 1025 },
+    { id: 2, product_kind: "non-member", name: "Guest admission", event_title: "Second event",
+      event_date: "2026-04-02", quantity: 3, unit_cents: 500 },
+  ];
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto("/shoppingCheckout");
+  const member = page.getByRole("article").filter({ hasText: "Member admission" });
+  const guest = page.getByRole("article").filter({ hasText: "Guest admission" });
+  await expect(member.getByRole("img", { name: "Member admission" })).toBeVisible();
+  await expect(member.getByText("Member product for Test Member")).toBeVisible();
+  await expect(member.getByText("First event: Wednesday, April 1, 2026")).toBeVisible();
+  await expect(member.getByText("$10.25 each")).toBeVisible();
+  await expect(member.getByText("Quantity 2")).toBeVisible();
+  await expect(member.getByText("Line total: $20.50")).toBeVisible();
+  await expect(guest.getByText("No image")).toBeVisible();
+  await expect(guest.getByText("Non-member product for Test Buyer")).toBeVisible();
+  await expect(guest.getByText("Second event: Thursday, April 2, 2026")).toBeVisible();
+  await expect(guest.getByText("Line total: $15.00")).toBeVisible();
+  await expect(page.getByRole("article").locator("button, input")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Review total|Refresh total/i })).toHaveCount(0);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  state.lines[0].unit_cents = 1200;
+  state.version++;
+  await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+  await expect(page.getByRole("alert")).toContainText("Your cart changed");
+  await expect(page.getByRole("button", { name: "Complete Payment" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Refresh total" }).click();
+  await expect(member.getByText("Line total: $24.00")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Refresh total" })).toHaveCount(0);
 });
 
 test("mixed cart lines retain recipients, pictures and authoritative totals through edits", async ({ page }) => {
@@ -290,15 +331,15 @@ test("mixed cart lines retain recipients, pictures and authoritative totals thro
     await expect(page.getByRole("button", { name: "Checkout", exact: true })).toHaveCount(0);
   });
 
-  for (const width of [390, 1440]) test(`cart drawer keeps recipient details on one line and event names third at ${width}px`, async ({ page }) => {
+  for (const width of [390, 1440]) test(`cart shows each product's event date beside the event name and keeps drawer recipients on one line at ${width}px`, async ({ page }) => {
     const state = await commerceFixture(page);
     const recipient = "Alexandra Very Long Family Name With Multiple Parts";
     state.lines = [
       { id: 1, product_kind: "member", product_id: 101, member_id: 101, name: "Member admission",
-        event_title: "First event", event_url: "gallery_event", first_name: "Alexandra",
+        event_title: "First event", event_url: "gallery_event", event_date: "2026-04-01T00:00:00.000Z", first_name: "Alexandra",
         last_name: "Very Long Family Name With Multiple Parts", quantity: 1, unit_cents: 1025, issue: "" },
       { id: 2, product_kind: "non-member", non_member_product_id: 201, member_id: null, name: "Guest admission",
-        event_title: "Second event", event_url: "second", quantity: 1, unit_cents: 500, issue: "" },
+        event_title: "First event", event_url: "gallery_event", event_date: "2026-04-02", quantity: 1, unit_cents: 500, issue: "" },
     ];
     await page.setViewportSize({ width, height: 850 });
     await page.goto("/shoppingArea");
@@ -307,9 +348,10 @@ test("mixed cart lines retain recipients, pictures and authoritative totals thro
     const fullMember = fullCart.getByRole("article").filter({ hasText: "Member admission" });
     await expect(fullMember.getByText(`Member product for ${recipient}`, { exact: true })).toBeVisible();
     await expect(fullCart.getByText("Non-member product for Test Buyer", { exact: true })).toBeVisible();
-    for (const item of state.lines) {
+    const eventLabels = ["First event: Wednesday, April 1, 2026", "First event: Thursday, April 2, 2026"];
+    for (const [index, item] of state.lines.entries()) {
       const details = fullCart.getByRole("heading", { level: 3, name: item.name, exact: true }).locator("..");
-      await expect(details.locator(":scope > :nth-child(3)")).toHaveText(item.event_title);
+      await expect(details.locator(":scope > :nth-child(3)")).toHaveText(eventLabels[index]);
     }
     await page.getByRole("button", { name: /^Shopping cart,/ }).click();
     const drawer = page.getByRole("dialog", { name: "Shopping cart", exact: true });
@@ -324,7 +366,7 @@ test("mixed cart lines retain recipients, pictures and authoritative totals thro
       await expect(audience).toHaveCSS("white-space", "nowrap");
       await expect(audience).toHaveCSS("text-overflow", "ellipsis");
       const eventName = details.locator(":scope > :nth-child(3)");
-      await expect(eventName).toHaveText(state.lines[index].event_title);
+      await expect(eventName).toHaveText(eventLabels[index]);
       const height = await audience.evaluate((node) => ({ actual: node.getBoundingClientRect().height, line: parseFloat(getComputedStyle(node).lineHeight) }));
       expect(height.actual).toBeLessThanOrEqual(height.line + 1);
       const audienceBox = await audience.boundingBox(), eventBox = await eventName.boundingBox();
@@ -453,7 +495,7 @@ test("a pending return never displays payment success and can recover by refresh
   state.captureStatus = "payment_pending";
   state.orders[id] = { id, status: "awaiting_approval", paymentMethod: "paypal", amounts: { subtotal: 1000, discount: 0, fee: 0, total: 1000 }, items: [] };
   await page.goto(`/shoppingCheckout?order=${id}&action=return`);
-  await expect(page.getByText("payment pending", { exact: true })).toBeVisible();
+  await expect(page.getByText("Payment pending", { exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toHaveCount(0);
   state.captureStatus = "paid";
   await expectActionIcon(page.getByRole("button", { name: "Refresh order status" }), "arrow-clockwise");
@@ -461,17 +503,17 @@ test("a pending return never displays payment success and can recover by refresh
   await expect(page.getByRole("heading", { name: "Payment confirmed" })).toBeVisible();
 });
 
-test("an expired stock or coupon quote blocks payment until explicitly reviewed again", async ({ page }) => {
+test("a stock error blocks payment until explicitly reviewed again", async ({ page }) => {
   const state = await commerceFixture(page);
   state.lines = [{ id: 1, product_kind: "member", product_id: 101, member_id: 101, name: "First ticket",
     event_title: "First event", event_url: "gallery_event", first_name: "Test", last_name: "Member", quantity: 1, unit_cents: 1025, issue: "" }];
-  state.quoteError = "Coupon expired. Review your cart.";
+  state.quoteError = "Stock changed. Review your cart.";
   await page.goto("/shoppingCheckout");
-  await expect(page.getByRole("alert")).toContainText("Coupon expired");
-  await expect(page.getByRole("button", { name: "Pay with PayPal" })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("Stock changed");
+  await expect(page.getByRole("button", { name: "Complete Payment" })).toHaveCount(0);
   state.quoteError = "";
-  await page.getByRole("button", { name: "Review total", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Pay with PayPal" })).toBeVisible();
+  await page.getByRole("button", { name: "Refresh total", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Complete Payment" })).toBeVisible();
 });
 
 test("administrators save a disclosed fee and a bounded fixed-USD coupon", async ({ page }) => {
@@ -494,18 +536,20 @@ test("administrators save a disclosed fee and a bounded fixed-USD coupon", async
   await page.goto("/adminDashboard/commerce");
   await page.getByLabel("Enable payment fee").check();
   await page.getByLabel("Percentage (basis points)", { exact: true }).fill("200");
-  await page.getByLabel("Fixed fee (USD cents)").fill("30");
+  await page.getByLabel("Fixed fee (USD)").fill("0.30");
   await page.getByRole("button", { name: "Save payment fee", exact: true }).click();
   await expect(page.getByRole("status")).toHaveText("Payment fee saved.");
   await page.getByLabel("Code", { exact: true }).fill("WELCOME");
   await page.getByLabel("Discount type").selectOption("fixed");
-  await page.getByLabel("Discount amount", { exact: true }).fill("300");
+  await page.getByLabel("Discount amount", { exact: true }).fill("3.29");
   await page.getByLabel("Global usage limit (blank for unlimited)").fill("10");
   await page.getByLabel("Per-account limit (blank for unlimited)").fill("1");
   await page.getByRole("button", { name: "Save coupon", exact: true }).click();
   await expect(page.getByRole("button", { name: "Edit WELCOME" })).toBeVisible();
   expect(writes[0].body).toMatchObject({ fee_enabled: true, fee_basis_points: 200, fee_fixed_cents: 30, version: 1 });
-  expect(writes[1].body).toMatchObject({ kind: "fixed", amount: 300, max_uses: 10, per_account: 1 });
+  expect(writes[1].body).toMatchObject({ kind: "fixed", amount: 329, max_uses: 10, per_account: 1 });
+  await page.getByRole("button", { name: "Edit WELCOME" }).click();
+  await expect(page.getByLabel("Discount amount", { exact: true })).toHaveValue("3.29");
   expect(writes.every((write) => write.csrf === "admin-csrf")).toBe(true);
   await expectActionIcon(page.getByRole("button", { name: "More coupons" }), "arrow-right");
   await page.getByRole("button", { name: "More coupons" }).click();

@@ -13,6 +13,7 @@ import { SECRETS } from "../Configurations/Secrets.js";
 import { createEventHandlers } from "../Controllers/EventAccess.js";
 import { replaceMemberProducts } from "../Utilities/MemberProductWrites.js";
 import { EVENT_TEMPLATE_IDS } from "../Utilities/EventTemplates.js";
+import { runScript } from "./CommerceFixtures.js";
 
 // Explicitly opt in: tests create/drop only their own uniquely named databases.
 const enabled = process.env.EVENT_TEST_MYSQL === "1";
@@ -29,14 +30,6 @@ const optionalTargetMigration = await readFile(new URL("../../datastore/Migratio
 const cartMigration = await readFile(new URL("../../datastore/Migrations/008_event_product_cart.mysql.sql", import.meta.url), "utf8");
 const membershipMigration = await readFile(new URL("../../datastore/Migrations/009_paid_membership_registration.mysql.sql", import.meta.url), "utf8");
 const membershipStatusMigration = await readFile(new URL("../../datastore/Migrations/010_membership_status.mysql.sql", import.meta.url), "utf8");
-
-async function runScript(db, script, database) {
-  const scoped = script.replaceAll("showcase.", `\`${database}\`.`)
-    .replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\r\n]*/g, "");
-  for (const statement of scoped.split(";").map((sql) => sql.trim()).filter(Boolean)) {
-    await db.query(statement);
-  }
-}
 
 for (const upgrade of [false, true]) {
   test(`MySQL ${upgrade ? "upgrade" : "fresh bootstrap"}: draft lifecycle, CHECKs and product integrity`,

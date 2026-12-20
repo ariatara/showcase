@@ -1,7 +1,7 @@
 import { ROLES } from "../Configurations/Roles.js";
-import { CommerceStore } from "../Utilities/CommerceStore.js";
+import { allocateCartItemId, CommerceStore } from "../Utilities/CommerceStore.js";
 import { integer } from "../Utilities/CommerceMoney.js";
-import { membershipPrice, removeUnpaidMembership } from "../Utilities/MembershipCommerce.js";
+import { membershipPrice, removeUnpaidMembership, requireNoEventCartReference } from "../Utilities/MembershipCommerce.js";
 
 const failure = (status, message) => Object.assign(new Error(message), { status });
 const editableFields = ["first_name", "last_name", "age_group", "member_email", "membership_category"];
@@ -35,7 +35,7 @@ function memberFailure(response, error, action) {
     error.code === "ER_NO_REFERENCED_ROW_2" ? 400 :
       ["ER_LOCK_DEADLOCK", "ER_LOCK_WAIT_TIMEOUT"].includes(error.code) ? 409 : 500);
   console.error(`Member ${action} failed:`, error.code || status);
-  const message = error.status ? error.message : error.code === "ER_ROW_IS_REFERENCED_2" ? "This member is linked to a cart or order and cannot be deleted." :
+  const message = error.status ? error.message : error.code === "ER_ROW_IS_REFERENCED_2" ? "This member is linked to a cart and cannot be deleted." :
     error.code === "ER_DUP_ENTRY" ? "A member with this email address already exists." :
     status === 400 ? "Member options changed. Reload and select a valid age group and membership category." :
       status === 409 ? "Another request changed this account. Please try again." : `Unable to ${action} member. Please try again.`;
@@ -109,12 +109,15 @@ function createMemberWriteHandler(connect, update) {
             ON DUPLICATE KEY UPDATE id=id`, [account.account_email, ROLES.MEMBER]);
         }
         const membershipStatus = admin ? "active" : "inactive";
-        const [created] = await db.query(`INSERT INTO members(account_email,first_name,last_name,age_group,member_email,membership_category,membership_status)
-          VALUES(?,?,?,?,?,?,?)`, [account.account_email, ...editableFields.map((field) => member[field]), membershipStatus]);
+        let lineId = null;
         if (cart) {
-          await db.query("INSERT INTO commerce_cart_items(cart_id,membership_price_id,member_id,quantity) VALUES(?,?,?,1)", [cart.id, price.id, created.insertId]);
+          lineId = await allocateCartItemId(db);
+          await db.query("INSERT INTO membership_cart_items(id,cart_id,membership_price_id,account_id,product_quantity) VALUES(?,?,?,?,1)",
+            [lineId, cart.id, price.id, buyer.id]);
           await db.query("UPDATE commerce_carts SET version=version+1 WHERE id=?", [cart.id]);
         }
+        const [created] = await db.query(`INSERT INTO members(account_email,first_name,last_name,age_group,member_email,membership_category,membership_status,registration_cart_item_id)
+          VALUES(?,?,?,?,?,?,?,?)`, [account.account_email, ...editableFields.map((field) => member[field]), membershipStatus, lineId]);
         return { id: created.insertId, membership_status: membershipStatus, ...(cart ? { cart: await store.loadCart(db, buyer) } : {}) };
       });
       return response.json({ Status: true, Result: result });
@@ -160,12 +163,50 @@ export function createMemberDeleteHandler(connect) {
           await removeUnpaidMembership(db, account, line);
           await db.query("UPDATE commerce_carts SET version=version+1 WHERE id=?", [current.id]);
         } else {
-          const [removed] = await db.query("DELETE FROM members WHERE id=? AND account_email=?", [id, member.account_email]);
-          if (removed.affectedRows !== 1) throw failure(404, "Member not found.");
+          await requireNoEventCartReference(db, id);
+          const [removed] = await db.query("DELETE FROM members WHERE id=? AND account_email=? AND registration_cart_item_id IS NULL", [id, member.account_email]);
+          if (removed.affectedRows !== 1) throw failure(409, "This member is linked to a cart and cannot be deleted.");
         }
         return store.loadCart(db, account);
       });
       return response.json({ Status: true, Result: { id, cart } });
+    } catch (error) { return memberFailure(response, error, "delete"); }
+  };
+}
+
+export function createAdminMemberDeleteHandler(connect) {
+  const store = new CommerceStore(connect);
+  return async (request, response) => {
+    try {
+      requirePrincipal(request.principal);
+      if (!Array.isArray(request.roles) || !request.roles.includes(ROLES.ADMINISTRATOR)) {
+        throw failure(403, "Administrator access is required.");
+      }
+      const id = requireMemberId(request.params?.id);
+      const result = await store.transaction(async (db) => {
+        const [[identity]] = await db.query("SELECT id,account_email FROM members WHERE id=?", [id]);
+        if (!identity) throw failure(404, "Member not found.");
+        const [[owner]] = await db.query("SELECT id FROM accounts WHERE account_email=?", [identity.account_email]);
+        if (!owner) throw failure(404, "Member account not found.");
+        const account = await store.buyer(db, owner.id);
+        const cart = await store.loadCart(db, account);
+        const [[member]] = await db.query(`SELECT id,account_email,membership_status,registration_cart_item_id
+          FROM members WHERE id=? AND account_email=? FOR UPDATE`, [id, identity.account_email]);
+        if (!member) throw failure(404, "Member not found.");
+        if (member.membership_status === "inactive" && member.registration_cart_item_id != null) {
+          const line = cart.lines.find((item) => item.product_kind === "membership" && item.member_id === id);
+          if (!line) throw failure(409, "This unpaid membership is unavailable in its account cart.");
+          await removeUnpaidMembership(db, account, line);
+          await db.query("UPDATE commerce_carts SET version=version+1 WHERE id=?", [cart.id]);
+        } else {
+          await requireNoEventCartReference(db, id);
+          const [removed] = await db.query(`DELETE FROM members
+            WHERE id=? AND account_email=? AND registration_cart_item_id IS NULL`, [id, identity.account_email]);
+          if (removed.affectedRows !== 1) throw failure(409, "This member is linked to a cart and cannot be deleted.");
+        }
+        return { id };
+      });
+      return response.json({ Status: true, Result: result });
     } catch (error) { return memberFailure(response, error, "delete"); }
   };
 }
@@ -183,15 +224,16 @@ export function createMemberListHandler(connect) {
             (request.params.account_email !== principal.email && !roles.some((row) => row.account_role === ROLES.ADMINISTRATOR))) {
           throw failure(403, "You may only view members for your own account.");
         }
-        const [rows] = await db.query(`SELECT m.*,
-          EXISTS(SELECT 1 FROM commerce_cart_items c JOIN commerce_carts cart ON cart.id=c.cart_id JOIN accounts a ON a.id=cart.account_id
-            WHERE c.member_id=m.id AND c.membership_price_id IS NOT NULL AND a.account_email=m.account_email) AS unpaid_fee,
-          EXISTS(SELECT 1 FROM commerce_order_items i JOIN commerce_orders o ON o.id=i.order_id
-            WHERE i.member_id=m.id AND i.membership_price_id IS NOT NULL AND o.status NOT IN ('cancelled','expired','failed')) AS payment_locked
+        const [rows] = await db.query(`SELECT m.id,m.account_email,m.first_name,m.last_name,m.age_group,m.member_email,m.membership_category,m.membership_date,m.membership_status,
+          EXISTS(SELECT 1 FROM membership_cart_items c JOIN accounts a ON a.id=c.account_id
+            WHERE c.id=m.registration_cart_item_id AND a.account_email=m.account_email
+              AND NOT EXISTS(SELECT 1 FROM membership_order_items i JOIN commerce_orders o ON o.id=i.order_id
+                WHERE i.cart_item_id=c.id AND o.account_id=c.account_id
+                  AND o.status NOT IN ('cancelled','expired','failed'))) AS removable_fee
           FROM members m WHERE m.account_email=? ORDER BY m.id LIMIT 201`, [request.params.account_email]);
         if (rows.length > 200) throw failure(409, "This account exceeds the supported member list limit.");
-        return rows.map(({ unpaid_fee, payment_locked, ...member }) => ({ ...member,
-          can_edit: member.membership_status === "active", can_delete: member.membership_status === "active" || Boolean(unpaid_fee && !payment_locked) }));
+        return rows.map(({ removable_fee, ...member }) => ({ ...member,
+          can_edit: member.membership_status === "active", can_delete: member.membership_status === "active" || Boolean(removable_fee) }));
       });
       return response.json({ Status: true, Result: members });
     } catch (error) { return memberFailure(response, error, "load"); }

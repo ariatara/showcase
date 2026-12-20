@@ -13,13 +13,18 @@ import AddMembershipPrice from "./Components/AdminAccess/AddMembershipPrice";
 import AgeGroups from "./Components/AdminAccess/AgeGroups";
 import AddAgeGroup from "./Components/AdminAccess/AddAgeGroup";
 import Accounts from "./Components/AdminAccess/Accounts";
+import AccountReport from "./Components/AdminAccess/AccountReport";
 import Members from "./Components/AdminAccess/Members";
+import MembershipReport from "./Components/AdminAccess/MembershipReport";
+import Orders from "./Components/AdminAccess/Orders";
+import EventOrderReport from "./Components/AdminAccess/EventOrderReport";
 import EditAccount from "./Components/AdminAccess/EditAccount";
 import AccountRoles from "./Components/AdminAccess/AccountRoles";
 import AddAccountRole from "./Components/AdminAccess/AddAccountRole";
 
 import AccountDashboard from "./Components/AccountAccess/AccountDashboard";
 import AccountHome from "./Components/AccountAccess/AccountHome";
+import ViewOrders from "./Components/AccountAccess/ViewOrders";
 import RegisterMember from "./Components/AccountAccess/RegisterMember";
 import EditMember from "./Components/AccountAccess/EditMember";
 
@@ -109,6 +114,10 @@ function App() {
             element={<AddAccountRole />}
           ></Route>
           <Route path="members" element={<Members />}></Route>
+          <Route path="orders" element={<Orders />}></Route>
+          <Route path="accountReport" element={<AccountReport />}></Route>
+          <Route path="membershipReport" element={<MembershipReport />}></Route>
+          <Route path="eventOrderReport" element={<EventOrderReport />}></Route>
           <Route path="events" element={<Events />}></Route>
           <Route path="addEvent" element={<CreateEvent />}></Route>
           <Route path="editEvent/:event_url" element={<EditEvent />}></Route>
@@ -125,6 +134,9 @@ function App() {
           }
         >
           <Route path="" element={<AccountHome />}></Route>
+          <Route path="viewOrders" element={<ViewOrders />} />
+          <Route path="shoppingArea" element={<ShoppingArea />} />
+          <Route path="shoppingCheckout" element={<ShoppingCheckout />} />
           <Route path="registerMember" element={<RegisterMember />}></Route>
           <Route path="editMember/:id" element={<EditMember />}></Route>
         </Route>

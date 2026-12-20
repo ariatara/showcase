@@ -21,7 +21,12 @@ export async function commerceRequest(path, { method = "GET", body, csrf, signal
     throw error;
   }
 }
+export const orderEventQrUrl = (id) => ServerLocation(`/account/commerce/orders/${encodeURIComponent(id)}/event-qr.png`);
 export const usd = (value) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value / 100);
+export const formatOrderStatus = (status) => {
+  const label = status.replaceAll("_", " ");
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
 export function localReturn(value) {
   return typeof value === "string" && /^\/(?:events\/[^?#\\]+|shoppingArea|shoppingCheckout|orders\/[a-f0-9-]+)(?:\?[^\\#]*)?$/.test(value) &&
     ![...value].some((character) => character.charCodeAt(0) < 32) ? value : "";

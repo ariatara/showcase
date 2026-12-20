@@ -30,27 +30,23 @@ const AccountLogin = () => {
     Axios.post("http://localhost:3000/user", accountDetails)
       .then((result) => {
         if (result.data.login_status) {
+          const email = encodeURIComponent(result.data.account_email || accountDetails.account_email);
+          sessionStorage.setItem(
+            "loginSession",
+            JSON.stringify({
+              roles: result.data.account_roles,
+              expiry: result.data.login_expiry,
+            })
+          );
           if (result.data.account_roles.includes(ROLES.ADMINISTRATOR)) {
-            sessionStorage.setItem(
-              "loginSession",
-              JSON.stringify({
-                roles: result.data.account_roles,
-                expiry: result.data.login_expiry,
-              })
-            );
             NavigateTo(returnTo || "/adminDashboard");
           } else if (
             result.data.account_roles.includes(ROLES.MEMBER) ||
             result.data.account_roles.includes(ROLES.NONMEMBER)
           ) {
-            sessionStorage.setItem(
-              "loginSession",
-              JSON.stringify({
-                roles: result.data.account_roles,
-                expiry: result.data.login_expiry,
-              })
-            );
-            NavigateTo(returnTo || "/accountDashboard/" + accountDetails.account_email);
+            NavigateTo(returnTo || `/accountDashboard/${email}`);
+          } else {
+            NavigateTo(returnTo || `/accountDashboard/${email}/viewOrders`);
           }
         } else {
           setError(result.data.Error);

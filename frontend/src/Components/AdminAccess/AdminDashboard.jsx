@@ -8,7 +8,8 @@ const AdminDashboard = () => {
   return (
     <div data-bs-theme="dark" className="container-fluid pt-6 bg-dark">
       <div className="row flex-nowrap">
-        <div className="col-auto col-md-3 col-xl-2 px-sm-2 px-0 bg-dark bg-opacity-75">
+        <div className="col-auto col-md-3 col-xl-2 px-sm-2 px-0 bg-dark bg-opacity-75 position-relative shadow"
+          style={{ zIndex: 1 }}>
           <div className="d-flex flex-column align-items-center align-items-sm-start px-3 pt-2 text-white min-vh-100">
             <Link
               to="/adminDashboard"
@@ -73,6 +74,15 @@ const AdminDashboard = () => {
                   </span>
                 </Link>
               </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/productTypes"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-ticket-detailed ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Product Types</span>
+                </Link>
+              </li>
               <hr></hr>
               <li className="w-100">
                 <Link
@@ -89,17 +99,44 @@ const AdminDashboard = () => {
                   className="nav-link px-0 align-middle text-white"
                 >
                   <i className="bi-people-fill ms-2"></i>
-                  <span className="ms-2 d-none d-sm-inline">Member List</span>
+                  <span className="ms-2 d-none d-sm-inline">Membership List</span>
+                </Link>
+              </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/orders"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-receipt ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Event Order List</span>
                 </Link>
               </li>
               <hr></hr>
               <li className="w-100">
                 <Link
-                  to="/adminDashboard/productTypes"
+                  to="/adminDashboard/accountReport"
                   className="nav-link px-0 align-middle text-white"
                 >
-                  <i className="bi-ticket-detailed ms-2"></i>
-                  <span className="ms-2 d-none d-sm-inline">Product Types</span>
+                  <i className="bi-person-lines-fill ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Account Report</span>
+                </Link>
+              </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/membershipReport"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-person-vcard ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Membership Report</span>
+                </Link>
+              </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/eventOrderReport"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-receipt-cutoff ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Event Order Report</span>
                 </Link>
               </li>
               <hr></hr>

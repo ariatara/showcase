@@ -23,7 +23,7 @@ const memberRouteVersion = process.env.MEMBER_ROUTE_VERSION;
 const userRouteVersion = process.env.USER_ROUTE_VERSION;
 
 const Server = Express();
-const commerce = commerceConfig();
+const commerce = commerceConfig(process.env, { simulatedPayments: process.argv.includes("--dev") });
 const store = new CommerceStore(() => createDatastoreConnection().promise());
 const commerceRoutes = commerceRouters(store, new OrderService(store, new PayPalClient(commerce)), commerce);
 
@@ -50,6 +50,7 @@ Server.get("/verifyRole/:account_role", VerifyRole, (request, response) => {
   return response.status(200).json({ Status: true });
 });
 
-Server.listen(3000, () => {
+Server.listen(3000, commerce.simulatedPayments ? "localhost" : undefined, () => {
+  if (commerce.simulatedPayments) console.log("Local development: payments are simulated. No money will be charged.");
   console.log("Server is running.");
 });

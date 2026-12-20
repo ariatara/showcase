@@ -1,0 +1,10 @@
+[Unit]
+Description=Issue event QR codes for settled Showcase orders
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=showcase
+WorkingDirectory=/opt/showcase/backend
+ExecStart=/usr/bin/node Jobs/GenerateOrderEventQrs.js run 50
+TimeoutStartSec=5min

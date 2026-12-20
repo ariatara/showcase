@@ -11,7 +11,7 @@ import { createMemberRegistrationHandler, createMemberListHandler, createMemberD
 import { commerceDatabase, seedCommerce, mysqlEnabled } from "./CommerceFixtures.js";
 
 test("member mutations require verified identity, Origin and CSRF while lists enforce ownership and status", { skip: !mysqlEnabled }, async (t) => {
-  const { db, connect } = await commerceDatabase(t); await seedCommerce(db);
+  const { db, connect } = await commerceDatabase(t, "current"); await seedCommerce(db);
   const store = new CommerceStore(connect), app = Express();
   app.use(Express.json(), CookieParser(), ...authorizeCommerce(store, { origin: "http://localhost:5173" }));
   app.post("/register", createMemberRegistrationHandler(connect));
@@ -38,6 +38,16 @@ test("member mutations require verified identity, Origin and CSRF while lists en
   assert.equal(list.find((item) => item.id === 101).membership_status, "active");
   const pending = list.find((item) => item.id === saved.data.Result.id);
   assert.equal(pending.can_edit, false); assert.equal(pending.can_delete, true);
-  assert.equal((await request(`/members/${pending.id}`, "DELETE", { cartVersion: saved.data.Result.cart.version })).status, 200);
-  assert.equal((await store.cart(101)).cartCount, 0);
+  const other = (await request("/register", "POST", { ...body, member_email: "other@example.invalid" })).data.Result;
+  await db.query(`INSERT INTO commerce_orders(id,account_id,cart_version,order_subtotal,order_discount,order_fee,order_total,
+    pricing,idempotency_key,payload_hash,expires_at) VALUES('pending-fee',101,1,100,0,0,100,'{}','pending-fee','hash',NOW())`);
+  const [fee] = saved.data.Result.cart.lines;
+  await db.query(`INSERT INTO membership_order_items(order_id,membership_price_id,cart_item_id,cart_item_version,product_quantity,unit_price,product_snapshot)
+    VALUES('pending-fee',?,?,1,1,100,'{}')`, [fee.membership_price_id, fee.id]);
+  const after = (await request("/members/one%40example.invalid", "GET")).data.Result;
+  assert.equal(after.find((item) => item.id === pending.id).can_delete, false);
+  assert.equal(after.find((item) => item.id === other.id).can_delete, true);
+  assert.equal((await request(`/members/${pending.id}`, "DELETE", { cartVersion: other.cart.version })).status, 409);
+  assert.equal((await request(`/members/${other.id}`, "DELETE", { cartVersion: other.cart.version })).status, 200);
+  assert.equal((await store.cart(101)).cartCount, 1);
 });

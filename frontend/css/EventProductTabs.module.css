@@ -34,7 +34,7 @@
 .tab[aria-selected="true"] { color: #ffc49a; border-bottom-color: #ff985c; }
 .tab:disabled { opacity: .6; cursor: not-allowed; }
 .tab:focus-visible, .panel:focus-visible { outline: 2px solid #ffbd96; outline-offset: -3px; }
-.panel { min-width: 0; padding: 16px; }
+.panel { min-width: 0; padding: 16px; border-radius: 0 0 9px 9px; }
 .panel > form { margin: 0; }
 
 @media (max-width: 600px) {

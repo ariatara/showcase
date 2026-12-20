@@ -1,6 +1,7 @@
 import BCrypt from "bcrypt";
 import DatastoreConnection, { createDatastoreConnection } from "../Utilities/Datastore.js";
-import { createMemberRegistrationHandler, createMemberReadHandler, createMemberUpdateHandler, createMemberDeleteHandler, createMemberListHandler } from "./MemberRegistration.js";
+import { createMemberRegistrationHandler, createMemberReadHandler, createMemberUpdateHandler, createMemberDeleteHandler,
+  createMemberListHandler, createAdminMemberDeleteHandler } from "./MemberRegistration.js";
 
 export const ageGroupsAccountAccess = (request, response) => {
   const SQLQuery = "SELECT * FROM age_groups";
@@ -46,6 +47,7 @@ export const registerMemberAccountAccess = createMemberRegistrationHandler(() =>
 export const getMemberAccountAccess = createMemberReadHandler(() => createDatastoreConnection().promise());
 export const updateMemberAccountAccess = createMemberUpdateHandler(() => createDatastoreConnection().promise());
 export const deleteMemberAccountAccess = createMemberDeleteHandler(() => createDatastoreConnection().promise());
+export const deleteMemberAdminAccess = createAdminMemberDeleteHandler(() => createDatastoreConnection().promise());
 
 export const getEventAccountAccess = (request, response) => {
   const id = request.params.id;

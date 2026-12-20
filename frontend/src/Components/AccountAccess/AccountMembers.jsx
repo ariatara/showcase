@@ -6,6 +6,7 @@ import Popup, { PopupButton } from "../Popup";
 import loginStyle from "../../../css/Login.module.css";
 import styles from "../../../css/AccountMembers.module.css";
 import { useCommerceContext } from "../../Utilities/CommerceApi";
+import { accountCommercePath } from "../../Utilities/CommerceNavigation";
 
 const AccountMembers = () => {
   const { account_email } = useParams();
@@ -15,6 +16,7 @@ const AccountMembers = () => {
   const requestScope = useRef(null);
   const deleteDialog = useRef(null);
   const [members, setMembers] = useState([]);
+  const [refreshVersion, setRefreshVersion] = useState(0), [loading, setLoading] = useState(true);
   const [pendingDelete, setPendingDelete] = useState(null);
   const [deleting, setDeleting] = useState(null);
   const [error, setError] = useState("");
@@ -29,7 +31,7 @@ const AccountMembers = () => {
   useEffect(() => {
     const controller = new AbortController();
     requestScope.current = controller;
-    setMembers([]); setDeleting(null); setPendingDelete(null); setError("");
+    setMembers([]); setDeleting(null); setPendingDelete(null); setError(""); setLoading(true);
     setNotice(state?.memberUpdatedFor === account_email ? "Member updated successfully." : "");
     Axios.get(
       "http://localhost:3000/account/" + encodeURIComponent(account_email) + "/accountMembers", { signal: controller.signal }
@@ -40,9 +42,10 @@ const AccountMembers = () => {
       })
       .catch((failure) => {
         if (!controller.signal.aborted) setError(failure.response?.data?.Error || failure.message || "Unable to load members. Please try again.");
-      });
+      })
+      .finally(() => { if (!controller.signal.aborted) setLoading(false); });
     return () => controller.abort();
-  }, [account_email, state?.memberUpdatedFor]);
+  }, [account_email, state?.memberUpdatedFor, refreshVersion]);
 
   const handleDelete = async (id) => {
     if (deleting !== null) return;
@@ -62,9 +65,15 @@ const AccountMembers = () => {
 
   return (
     <div className={styles.window}>
-      <div role="region" aria-label="Member List" className={`${loginStyle.loginForm} ${styles.panel} rounded-5 border text-orangered`}>
-        <div className="d-flex justify-content-center">
-          <h3>Member List</h3>
+      <div role="region" aria-label="Member List" className={`${loginStyle.loginForm} ${styles.panel} rounded-3 border text-orangered`}>
+        <div className={styles.panelHeader}>
+          <div className="d-flex justify-content-center">
+            <h3>Member List</h3>
+          </div>
+          <button type="button" className={`btn btn-dark btn-sm ${styles.refresh}`} aria-label="Refresh members"
+            disabled={loading} onClick={() => setRefreshVersion((version) => version + 1)}>
+            <i className="bi bi-arrow-clockwise" aria-hidden="true" />
+          </button>
         </div>
         {notice && <p role="status">{notice}</p>}
         {error && <p role="alert">{error}</p>}
@@ -90,7 +99,7 @@ const AccountMembers = () => {
                   <td>{x.age_group}</td>
                   <td>{x.member_email}</td>
                   <td>{x.membership_category}</td>
-                  <td>{x.membership_date}</td>
+                  <td>{String(x.membership_date ?? "").split(/[T ]/, 1)[0]}</td>
                   <td>{x.membership_status === "active" ? "Active" : x.membership_status === "inactive" ? "Inactive" : "Unavailable"}</td>
                   <td>
                     <div className="text-nowrap">
@@ -99,6 +108,11 @@ const AccountMembers = () => {
                       className="btn btn-success btn-sm me-2"
                     >
                       <ActionLabel action="edit">Edit</ActionLabel>
+                    </Link> : x.membership_status === "inactive" && x.can_delete !== false ? <Link
+                      to={accountCommercePath(account_email, "shoppingArea")}
+                      className="btn btn-success btn-sm me-2"
+                    >
+                      <ActionLabel action="checkout">Pay</ActionLabel>
                     </Link> : <button type="button" className="btn btn-success btn-sm me-2" disabled><ActionLabel action="edit">Edit</ActionLabel></button>}
                     <button
                       className="btn btn-danger btn-sm"
@@ -108,9 +122,6 @@ const AccountMembers = () => {
                       <ActionLabel action="delete">{deleting === x.id ? "Deleting..." : "Delete"}</ActionLabel>
                     </button>
                     </div>
-                    {x.membership_status === "inactive" && <p className="small mb-0">{x.can_delete === false
-                      ? "Pending or paid memberships cannot be changed or deleted."
-                      : "Remove this unpaid registration to change its details."}</p>}
                   </td>
                 </tr>
               ))}

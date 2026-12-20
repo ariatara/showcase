@@ -1,15 +1,19 @@
 .background {
   min-width: 0;
+  flex: 1;
   background: url("/Images/Victoria-Memorial.jpg") center / cover no-repeat;
 }
 
-.details {
-  margin-block: 3rem;
-  overflow-wrap: anywhere;
+.accountHolder {
+  margin: 0;
+  white-space: nowrap;
+  text-align: center;
 }
 
-@media (max-height: 700px) {
-  .details { margin-block: 1rem; }
+.accountHeader {
+  background-color: rgba(var(--bs-dark-rgb), var(--bs-bg-opacity, 1));
+  backdrop-filter: blur(4px);
+  color: rgba(var(--bs-orangered-rgb), 1);
 }
 
 .viewport {
@@ -22,3 +26,7 @@
 .body { min-height: calc(100dvh - var(--top-gap) - var(--footer-gap)); }
 .sidebar { min-height: 100%; }
 .content { display: flex; flex-direction: column; min-width: 0; }
+
+.qrDialog { border: 0; border-radius: .75rem; text-align: center; max-width: 95vw; }
+.qrDialog::backdrop { background: rgb(0 0 0 / 65%); }
+.qrDialog img { display: block; max-width: 100%; max-height: 75dvh; margin: 0 auto 1rem; }

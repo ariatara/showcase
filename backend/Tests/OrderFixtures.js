@@ -33,8 +33,8 @@ export function providerDouble(enabled = true) {
   };
 }
 
-export async function orderFixture(t, enabled = false) {
-  const fixture = await commerceDatabase(t); await seedCommerce(fixture.db);
+export async function orderFixture(t, enabled = false, upgrade = "current") {
+  const fixture = await commerceDatabase(t, upgrade); await seedCommerce(fixture.db);
   await fixture.db.query(`INSERT INTO non_member_products(id,name,type,price,inventory,event_url,event_date)
     VALUES(101,'Public first','Ticket',0,5,'first','2026-04-01'),(102,'Public second','Ticket',0,5,'second','2026-04-02')`);
   const store = new CommerceStore(fixture.connect), paypal = providerDouble(enabled);

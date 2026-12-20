@@ -20,10 +20,12 @@
 .separator { margin: 0 0 16px; border: 0; border-top: 1px solid #65717a; opacity: 1; }
 .availability { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding-bottom: 16px; }
 .recipient { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
-.purchase { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 0 0 16px; }
-.purchase > button { margin-left: auto; }
+.purchase { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 12px; padding: 0 0 16px; }
+.purchase > button { margin-left: 0; }
+.purchase > button, .purchase > p[role="status"] { align-self: stretch; }
 .purchase > p, .purchase > span { flex-basis: 100%; }
 .purchase p { margin: 0; }
+.purchase > p[role="status"] { display: flex; flex: 0 0 auto; }
 .product h3, .product p { margin: 8px 0 0; color: inherit; font-family: inherit; font-size: 1rem; line-height: 1.5; }
 .label { display: block; color: #d5dae0; font-size: .875rem; }
 .product input {

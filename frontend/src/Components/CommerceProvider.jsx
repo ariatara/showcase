@@ -33,14 +33,16 @@ export default function CommerceProvider({ children }) {
       catch { console.warn("Cross-tab cart updates are unavailable; refresh to synchronize."); }
     }
   }, []);
-  const reset = useCallback((token = null) => {
+  const reset = useCallback((session = null) => {
+    const token = session?.token ?? null;
     readRef.current?.abort(); writeRef.current?.abort(); writeRef.current = null;
     clearTimeout(timerRef.current);
-    sessionRef.current = { token, generation: sessionRef.current.generation + 1, read: 0, announce: Boolean(token) };
+    sessionRef.current = { token, email: session?.claims.account_email, generation: sessionRef.current.generation + 1, read: 0, announce: Boolean(token) };
     commit({ type: "session", generation: sessionRef.current.generation, present: Boolean(token) });
     setBusy(false); closeDrawer();
   }, [commit, closeDrawer]);
   const clearSession = useCallback(() => { reset(); notify(); }, [reset, notify]);
+  const isSessionCurrent = useCallback(() => currentSession()?.token === sessionRef.current.token, []);
 
   const refresh = useCallback(async function reload() {
     const session = currentSession();
@@ -48,7 +50,7 @@ export default function CommerceProvider({ children }) {
       if (sessionRef.current.token || stateRef.current.status !== "guest") reset();
       return undefined;
     }
-    if (session.token !== sessionRef.current.token) reset(session.token);
+    if (session.token !== sessionRef.current.token) reset(session);
     clearTimeout(timerRef.current);
     timerRef.current = setTimeout(() => { void reload(); }, Math.min(session.expiresAt - Date.now(), 2147483647));
     readRef.current?.abort();
@@ -93,7 +95,7 @@ export default function CommerceProvider({ children }) {
     if (!["add", "update", "remove", "registerMember", "deleteMember"].includes(action)) throw new Error("Invalid cart action.");
     const accountWrite = ["registerMember", "deleteMember"].includes(action);
     if (writeRef.current) throw new Error("Please wait for the current cart update.");
-    if (currentSession()?.token !== sessionRef.current.token) {
+    if (!isSessionCurrent()) {
       await refresh(); throw new Error("Your session changed. Review your cart before trying again.");
     }
     const data = stateRef.current.data;
@@ -132,12 +134,13 @@ export default function CommerceProvider({ children }) {
     } finally {
       if (writeRef.current === controller) { writeRef.current = null; setBusy(false); }
     }
-  }, [commit, refresh, notify]);
+  }, [commit, refresh, notify, isSessionCurrent]);
 
   const registerMember = useCallback((member) => changeCart("registerMember", member), [changeCart]);
   const deleteMember = useCallback((id) => changeCart("deleteMember", { itemId: id }), [changeCart]);
 
   return <CommerceContext.Provider value={{ ...state.data, status: state.status, error: state.error,
+    sessionEmail: sessionRef.current.email, sessionGeneration: state.generation, isSessionCurrent,
     members: state.data?.members ?? [], busy, drawerOpen, drawerOpener, openDrawer, closeDrawer, refresh, changeCart, registerMember, deleteMember, clearSession }}>
     {children}
   </CommerceContext.Provider>;

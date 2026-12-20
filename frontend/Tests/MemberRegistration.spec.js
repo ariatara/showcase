@@ -5,8 +5,8 @@ import { expectActionIcon } from "./ActionIconAssertions.js";
 const email = "target+members@example.test";
 async function fixture(page, { admin = true, existingMemberRole = false, dashboard = false, accountError = false } = {}) {
   const members = dashboard ? [{ id: 7, account_email: email, first_name: "Existing", last_name: "Member", age_group: "18-45",
-    member_email: "existing@example.test", membership_category: "Adult", membership_date: "2026-01-01", membership_status: "active", can_edit: true, can_delete: true }] : [];
-  const state = { writes: [], members, lines: [], version: 0, roles: [{ id: 1, account_role: "Non-member" }], error: "", errorStatus: 409, networkError: false, lookupError: false, accountError, accountReads: 0, memberReadError: false, gate: null };
+    member_email: "existing@example.test", membership_category: "Adult", membership_date: "2026-01-01T14:35:12.000Z", membership_status: "active", can_edit: true, can_delete: true }] : [];
+  const state = { writes: [], members, lines: [], version: 0, roles: [{ id: 1, account_role: "Non-member" }], error: "", errorStatus: 409, networkError: false, lookupError: false, accountError, accountReads: 0, memberReads: 0, memberReadError: false, gate: null };
   const cart = () => ({ version: state.version, lines: state.lines, cartCount: state.lines.length,
     subtotal_cents: state.lines.reduce((sum, line) => sum + line.unit_cents, 0) });
   state.requests = [];
@@ -26,13 +26,18 @@ async function fixture(page, { admin = true, existingMemberRole = false, dashboa
       cart: cart(), cartCount: state.lines.length,
     } } });
     if (["POST", "PUT", "DELETE"].includes(method)) {
-      state.requests.push({ method, csrf: route.request().headers()["x-commerce-csrf"], body: route.request().postDataJSON() });
-      const body = method === "DELETE" ? null : route.request().postDataJSON(); state.writes.push({ path, body });
+      const requestBody = route.request().postData();
+      const body = method === "DELETE" ? (requestBody ? route.request().postDataJSON() : null) : route.request().postDataJSON();
+      state.requests.push({ method, csrf: route.request().headers()["x-commerce-csrf"], body }); state.writes.push({ path, body });
       if (state.gate) await state.gate;
       if (state.networkError) return route.abort("failed");
       if (state.error) return route.fulfill({ status: state.errorStatus, json: { Status: false, Error: state.error } });
       let result = { id: 1 };
-      if (method === "DELETE" && path.startsWith("/account/members/")) {
+      if (method === "DELETE" && path === "/auth/members/7") {
+        state.members = state.members.filter((member) => member.id !== 7);
+        result = { id: 7 };
+      }
+      else if (method === "DELETE" && path.startsWith("/account/members/")) {
         const id = Number(path.split("/").at(-1));
         state.members = state.members.filter((member) => member.id !== id);
         state.lines = state.lines.filter((line) => line.member_id !== id); state.version++;
@@ -66,7 +71,10 @@ async function fixture(page, { admin = true, existingMemberRole = false, dashboa
     else if (path === "/account/membershipCategories") result = [{ id: 1, category: "Adult" }, { id: 2, category: "Senior" }];
     else if (path === `/auth/accountRoles/${email}`) result = state.roles;
     else if (path === `/account/accountDetails/${email}`) result = [{ first_name: "Target", last_name: "Account", account_email: email }];
-    else if (path === `/account/${email}/accountMembers` || path === "/auth/members") result = state.members;
+    else if (path === `/account/${email}/accountMembers` || path === "/auth/members") {
+      state.memberReads += 1;
+      result = state.members;
+    }
     else if (path === "/account/members/7") result = state.members[0];
     else throw new Error(`Unexpected member registration read: ${path}`);
     await route.fulfill({ json: { Status: true, Result: result } });
@@ -287,7 +295,17 @@ test("role save server and network errors use the same dialog and allow retry", 
 for (const [width, height] of [[1440, 900], [1280, 720], [1280, 600], [390, 844]]) test(`Account Dashboard shows Victoria Memorial and fits the viewport at ${width}x${height}`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height });
   const state = await fixture(page, { admin: false, dashboard: true });
-  const background = page.getByRole("heading", { name: "Account Dashboard", exact: true }).locator("..").locator("..");
+  const accountHolder = page.getByRole("heading", { name: `Target Account (${email})`, exact: true });
+  await expect(accountHolder).toBeVisible();
+  await expect(accountHolder).toHaveCSS(
+    "font-size", await page.getByRole("heading", { name: "Member List", exact: true }).evaluate((element) => getComputedStyle(element).fontSize)
+  );
+  await expect(accountHolder).toHaveCSS("color", "rgb(255, 69, 0)");
+  await expect(accountHolder.locator("..")).toHaveCSS(
+    "background-color", await page.locator(".bg-dark").first().evaluate((element) => getComputedStyle(element).backgroundColor)
+  );
+  await expect(page.getByRole("heading", { name: "Account Dashboard", exact: true })).toHaveCount(0);
+  const background = page.locator('[class*="background"]');
   await expect(background).toHaveCSS("background-image", /\/Images\/Victoria-Memorial\.jpg/);
   await expect(background).toHaveCSS("background-size", "cover");
   await expect(background).toHaveCSS("background-position", "50% 50%");
@@ -298,7 +316,6 @@ for (const [width, height] of [[1440, 900], [1280, 720], [1280, 600], [390, 844]
     await image.decode();
     return image.naturalWidth;
   })).toBeGreaterThan(0);
-  await expect(page.getByRole("heading", { name: "Account: Target Account", exact: true })).toBeVisible();
   await expect(page.getByRole("row").filter({ hasText: "existing@example.test" })).toBeVisible();
   const dimensions = await background.evaluate((element) => {
     const bounds = element.getBoundingClientRect();
@@ -312,8 +329,8 @@ for (const [width, height] of [[1440, 900], [1280, 720], [1280, 600], [390, 844]
   await page.screenshot({ path: testInfo.outputPath(`account-dashboard-background-${width}.png`), fullPage: true });
   await page.locator('#menu a[href$="/registerMember"]').click();
   const registration = page.getByRole("heading", { name: "Add Member Details", exact: true }).locator("..").locator("..");
-  await expect(registration).toHaveCSS("background-image", /\/Images\/Kolkata-Night-Taxi\.jpg/);
-  await expect(background).toHaveCSS("background-image", "none");
+  await expect(registration).toHaveCSS("background-image", /\/Images\/Kolkata-Eden-Gardens\.jpg/);
+  await expect(page.locator('[class*="background"]')).toHaveCount(0);
   await page.goBack();
   await expect(background).toHaveCSS("background-image", /\/Images\/Victoria-Memorial\.jpg/);
   expect(state.writes).toHaveLength(0);
@@ -335,7 +352,7 @@ for (const width of [390, 1440]) test(`Member List matches the Register Member w
   await expect(panel).toBeVisible();
   const textColor = reference.color, buttonColor = "rgb(255, 255, 255)";
   expect(await panel.evaluate(appearance)).toEqual({ ...reference, backgroundColor: "rgba(0, 0, 0, 0.75)",
-    paddingBottom: `${2 * parseFloat(reference.paddingBottom)}px` });
+    paddingBottom: `${2 * parseFloat(reference.paddingBottom)}px`, borderRadius: "8px" });
   await expect(panel.getByRole("heading", { name: "Member List", exact: true })).toHaveCSS("color", textColor);
   const table = panel.getByRole("table"), scroller = table.locator("..");
   const panelBounds = await panel.boundingBox(), tableBounds = await scroller.boundingBox();
@@ -345,6 +362,8 @@ for (const width of [390, 1440]) test(`Member List matches the Register Member w
   expect.soft(panelBounds.y + panelBounds.height - tableBounds.y - tableBounds.height).toBeGreaterThanOrEqual(48);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
   await expect(table.getByRole("row").filter({ hasText: "existing@example.test" })).toBeVisible();
+  await expect(table.getByRole("row").filter({ hasText: "existing@example.test" })
+    .getByRole("cell", { name: "2026-01-01", exact: true })).toBeVisible();
   expect(await table.locator("th, td").evaluateAll((elements) => [...new Set(elements.map((element) => getComputedStyle(element).backgroundColor))])).toEqual(["rgba(0, 0, 0, 0)"]);
   expect.soft(await table.locator("thead, tbody, tr, th, td").evaluateAll((elements) => [...new Set(elements.map((element) => getComputedStyle(element).color))])).toEqual([textColor]);
   for (const action of await table.locator("a, button").all()) {
@@ -379,7 +398,21 @@ test("Account Dashboard keeps long member lists scrollable above the footer", as
   expect(state.writes).toHaveLength(0);
 });
 
-for (const width of [390, 1440]) test(`Register Member matches Create Account styling over Kolkata Night Taxi at ${width}px`, async ({ page }, testInfo) => {
+test("Member List refreshes its rows when requested", async ({ page }) => {
+  const state = await fixture(page, { admin: false, dashboard: true });
+  const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
+  await expect(row).toContainText("Existing");
+  const refresh = page.getByRole("button", { name: "Refresh members", exact: true });
+  await expect(refresh).toHaveText("");
+  await expect(refresh.locator("i")).toHaveClass("bi bi-arrow-clockwise");
+  const readsBeforeRefresh = state.memberReads;
+  state.members[0].first_name = "Updated";
+  await refresh.click();
+  await expect(row).toContainText("Updated");
+  expect(state.memberReads).toBe(readsBeforeRefresh + 1);
+});
+
+for (const width of [390, 1440]) test(`Register Member matches Create Account styling over Kolkata Eden Gardens at ${width}px`, async ({ page }, testInfo) => {
   await page.setViewportSize({ width, height: 900 });
   await fixture(page, { admin: false });
   await page.goto("/createAccount");
@@ -401,9 +434,12 @@ for (const width of [390, 1440]) test(`Register Member matches Create Account st
       (await page.getByLabel("First Name", { exact: true }).boundingBox()).height,
   };
   await page.goto(`/accountDashboard/${encodeURIComponent(email)}/registerMember`);
+  const accountHolder = page.getByRole("heading", { name: `Target Account (${email})`, exact: true });
+  await expect(accountHolder).toBeVisible();
+  await expect(accountHolder).toHaveCSS("color", "rgb(255, 69, 0)");
   const heading = page.getByRole("heading", { name: "Add Member Details", exact: true });
   const card = heading.locator(".."), background = card.locator("..");
-  await expect(background).toHaveCSS("background-image", /\/Images\/Kolkata-Night-Taxi\.jpg/);
+  await expect(background).toHaveCSS("background-image", /\/Images\/Kolkata-Eden-Gardens\.jpg/);
   await expect(background).toHaveCSS("background-size", "cover");
   await expect(background).toHaveCSS("background-position", "50% 50%");
   await expect(background).toHaveCSS("background-repeat", "no-repeat");
@@ -526,10 +562,18 @@ test("account-holder registration requires valid details and opens the cart draw
   await expect(page.getByRole("button", { name: "Shopping cart, 1 item", exact: true })).toBeVisible();
   await page.goto(`/accountDashboard/${encodeURIComponent(email)}`);
   await expect(page.getByRole("heading", { name: "Member List", exact: true })).toBeVisible();
-  await expect(page.getByRole("row").filter({ hasText: "person@example.test" })).toContainText("Senior");
+  const memberRow = page.getByRole("row").filter({ hasText: "person@example.test" });
+  await expect(memberRow).toContainText("Senior");
   await expect(page.getByRole("cell", { name: "Inactive", exact: true })).toBeVisible();
-  await expect(page.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
+  await expect(memberRow.getByRole("button", { name: "Edit", exact: true })).toHaveCount(0);
+  await expect(memberRow.getByRole("link", { name: "Pay", exact: true })).toBeVisible();
+  await expect(memberRow.getByRole("link", { name: "View Cart", exact: true })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Delete", exact: true })).toHaveCSS("background-color", "rgb(255, 0, 0)");
+  await expect(memberRow).not.toContainText("Remove this unpaid registration to change its details.");
+  await memberRow.getByRole("link", { name: "Pay", exact: true }).click();
+  await expect(page).toHaveURL(new RegExp(`/accountDashboard/${encodeURIComponent(email)}/shoppingArea$`));
+  await expect(page.getByRole("heading", { name: "Your shopping cart", exact: true })).toBeVisible();
+  await expect(page.getByRole("article")).toContainText("Senior membership");
   expect(state.writes).toHaveLength(1);
   expect(state.requests[0].csrf).toBe("test-csrf");
   expect(state.roles.map((role) => role.account_role)).toEqual(["Non-member"]);
@@ -563,7 +607,7 @@ test("unpaid Member List deletion sends the cart version and removes both profil
   await expect(page.getByRole("dialog", { name: "Shopping cart", exact: true })).toBeVisible();
   await page.goto(`/accountDashboard/${encodeURIComponent(email)}`);
   const row = page.getByRole("row").filter({ hasText: "person@example.test" });
-  await expect(row.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
+  await expect(row.getByRole("link", { name: "Pay", exact: true })).toBeVisible();
   await row.getByRole("button", { name: "Delete", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Delete Member", exact: true });
   await expect(dialog).toContainText("membership fee will also be removed");
@@ -581,8 +625,10 @@ test("pending or paid inactive memberships disable edits and deletion including 
   await page.reload();
   const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
   await expect(row).toContainText("Inactive");
+  await expect(row.getByRole("cell", { name: "2026-01-01", exact: true })).toBeVisible();
   for (const name of ["Edit", "Delete"]) await expect(row.getByRole("button", { name, exact: true })).toBeDisabled();
-  await expect(row).toContainText("Pending or paid memberships cannot be changed or deleted.");
+  await expect(row.getByRole("link", { name: "Pay", exact: true })).toHaveCount(0);
+  await expect(row).not.toContainText("Pending or paid memberships cannot be changed or deleted.");
   await page.goto(`/accountDashboard/${encodeURIComponent(email)}/editMember/7`);
   await expect(page.getByRole("alert")).toContainText("Inactive member details cannot be edited");
   await expect(page.getByRole("button", { name: "Save Changes", exact: true })).toBeDisabled();
@@ -595,9 +641,92 @@ test("administrator Member List shows inactive status without an enabled edit ac
   await page.goto("/adminDashboard/members");
   const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
   await expect(row).toContainText("Inactive");
+  await expect(row.getByRole("cell", { name: "2026-01-01", exact: true })).toBeVisible();
+  await expect(row.getByRole("cell", { name: "Not paid", exact: true })).toBeVisible();
   await expect(row.getByRole("button", { name: "Edit", exact: true })).toBeDisabled();
-  await expect(row.getByRole("button", { name: "Delete", exact: true })).toBeDisabled();
+  await expect(row.getByRole("button", { name: "Delete", exact: true })).toBeEnabled();
+  await expect(row).not.toContainText("Inactive details cannot be edited. The account holder can remove an unpaid registration from their cart.");
   expect(state.writes).toHaveLength(0);
+});
+
+test("administrator Member List refreshes its rows when requested", async ({ page }) => {
+  const state = await fixture(page, { dashboard: true });
+  await page.goto("/adminDashboard/members");
+  const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
+  await expect(row).toContainText("Existing");
+  const refresh = page.getByRole("button", { name: "Refresh members", exact: true });
+  await expect(refresh).toBeEnabled();
+  const readsBeforeRefresh = state.memberReads;
+  state.members[0].first_name = "Refreshed";
+  await refresh.click();
+  await expect(row).toContainText("Refreshed");
+  expect(state.memberReads).toBe(readsBeforeRefresh + 1);
+});
+
+test("administrator Membership List filters rows by one or more assigned categories", async ({ page }) => {
+  const state = await fixture(page, { dashboard: true });
+  state.members.push({ id: 8, account_email: email, first_name: "Senior", last_name: "Member", age_group: "46-65",
+    member_email: "senior@example.test", membership_category: "Senior", membership_date: "2026-02-01",
+    membership_status: "active" });
+  await page.goto("/adminDashboard/members");
+
+  const filter = page.locator("#membership-category-filter-toggle");
+  const filterCard = page.locator(".card").filter({ has: filter });
+  await expect(filterCard).toBeVisible();
+  const [cardWidth, listWidth] = await filterCard.evaluate((card) => [
+    card.getBoundingClientRect().width, card.parentElement.getBoundingClientRect().width,
+  ]);
+  expect(cardWidth / listWidth).toBeCloseTo(0.2, 2);
+  await expect(page.getByText("Select Categories", { exact: true })).toBeVisible();
+  await expect(filter).toHaveText("All categories");
+  await expect(page.getByRole("row")).toHaveCount(3);
+  await filter.click();
+  const categoryFilters = page.getByRole("group", { name: "Membership category filters", exact: true });
+  const adult = categoryFilters.getByRole("checkbox", { name: "Adult", exact: true });
+  const senior = categoryFilters.getByRole("checkbox", { name: "Senior", exact: true });
+  await expect(categoryFilters.getByRole("checkbox", { name: "All categories", exact: true })).toBeVisible();
+  await adult.check();
+  await expect(filter).toHaveText("Adult");
+  await expect(page.getByRole("row")).toHaveCount(2);
+  await expect(page.getByText("existing@example.test")).toBeVisible();
+  await expect(page.getByText("senior@example.test")).toHaveCount(0);
+  await senior.check();
+  await expect(filter).toHaveText("Adult, Senior");
+  await expect(page.getByRole("row")).toHaveCount(3);
+  await expect(page.getByText("senior@example.test")).toBeVisible();
+  await adult.uncheck();
+  await expect(filter).toHaveText("Senior");
+  await expect(page.getByRole("row")).toHaveCount(2);
+  await expect(page.getByText("existing@example.test")).toHaveCount(0);
+  await expect(page.getByText("senior@example.test")).toBeVisible();
+  await categoryFilters.getByRole("checkbox", { name: "All categories", exact: true }).check();
+  await expect(filter).toHaveText("All categories");
+  await expect(page.getByRole("row")).toHaveCount(3);
+});
+
+test("administrator Member List shows the amount paid for a membership", async ({ page }) => {
+  const state = await fixture(page, { dashboard: true });
+  state.members[0].membership_price_paid_cents = "12550";
+  await page.goto("/adminDashboard/members");
+  const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
+  await expect(page.getByRole("columnheader", { name: "Category", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Purchase Date", exact: true })).toBeVisible();
+  await expect(page.getByRole("columnheader", { name: "Price Paid", exact: true })).toBeVisible();
+  await expect(row.getByRole("cell", { name: "$125.50", exact: true })).toBeVisible();
+});
+
+test("administrator can confirm deletion of an inactive member", async ({ page }) => {
+  const state = await fixture(page, { dashboard: true });
+  Object.assign(state.members[0], { membership_status: "inactive", can_edit: false, can_delete: false });
+  await page.goto("/adminDashboard/members");
+  const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
+  await row.getByRole("button", { name: "Delete", exact: true }).click();
+  const confirmation = page.getByRole("alertdialog", { name: "Delete Member", exact: true });
+  await expect(confirmation).toBeVisible();
+  await expect(confirmation).toContainText("Existing Member");
+  await confirmation.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(row).toHaveCount(0);
+  expect(state.writes).toContainEqual({ path: "/auth/members/7", body: null });
 });
 
 test("uncertain registration preserves input and requests review without automatically repeating the write", async ({ page }) => {
@@ -785,7 +914,7 @@ test("member Delete removes the selected record and it stays removed after reloa
 
 test("failed member deletion keeps the row and retry waits for confirmed success", async ({ page }) => {
   const state = await fixture(page, { admin: false, dashboard: true });
-  state.error = "This member is linked to a cart or order and cannot be deleted.";
+  state.error = "This member is linked to a cart and cannot be deleted.";
   const row = page.getByRole("row").filter({ hasText: "existing@example.test" });
   await row.getByRole("button", { name: "Delete", exact: true }).click();
   const confirmation = page.getByRole("alertdialog", { name: "Delete Member", exact: true });

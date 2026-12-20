@@ -10,8 +10,12 @@ export function integer(value, label, min = 1, max = Number.MAX_SAFE_INTEGER) {
   return Number(value);
 }
 
+export function isCurrencyPrice(value) {
+  return ["string", "number"].includes(typeof value) && /^\d{1,10}(\.\d{1,2})?$/.test(String(value));
+}
+
 export function cents(value) {
-  if (!["string", "number"].includes(typeof value) || !/^\d{1,10}(\.\d{1,2})?$/.test(String(value))) {
+  if (!isCurrencyPrice(value)) {
     throw new CommerceError(400, "Price must be a nonnegative USD amount with at most two decimal places.");
   }
   const [whole, fraction = ""] = String(value).split(".");
@@ -19,8 +23,8 @@ export function cents(value) {
 }
 
 export function dollars(value) {
-  integer(value, "Amount", 0);
-  return `${Math.floor(value / 100)}.${String(value % 100).padStart(2, "0")}`;
+  const amount = BigInt(integer(value, "Amount", 0));
+  return `${amount / 100n}.${String(amount % 100n).padStart(2, "0")}`;
 }
 
 export function couponCode(value) {

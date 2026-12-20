@@ -147,6 +147,10 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
     if (["/auth/productTypes", "/auth/membershipCategories"].includes(path) || path.startsWith("/auth/memberProducts")) {
       return route.fulfill({ json: { Status: true, Result: [] } });
     }
+    if (path.startsWith("/account/accountDetails/")) {
+      const account_email = path.slice("/account/accountDetails/".length);
+      return route.fulfill({ json: { Status: true, Result: [{ first_name: "Test", last_name: "Buyer", account_email }] } });
+    }
     throw new Error(`Unexpected gallery fixture API request: ${method} ${path}`);
   });
   return state;

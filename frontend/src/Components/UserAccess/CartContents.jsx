@@ -4,18 +4,21 @@ import PropTypes from "prop-types";
 import ActionLabel from "../ActionLabel";
 import ProductPicture from "../ProductPicture";
 import { usd, useCommerceContext } from "../../Utilities/CommerceApi";
+import { accountCommercePath } from "../../Utilities/CommerceNavigation";
+import { eventDate } from "../../Utilities/EventViewFormatting";
 import styles from "../../../css/ShoppingCart.module.css";
 
 const validPrice = (value) => Number.isSafeInteger(value) && value >= 0;
 const groupTitle = (line) => line.product_kind === "membership" ? "Memberships" : line.event_title || "Event unavailable";
 
-function CartLine({ line, busy, change, buyerName }) {
+export function CartLine({ line, busy, change, buyerName }) {
   const quantityId = useId();
   const quantityInput = useRef(null);
   useEffect(() => { if (quantityInput.current) quantityInput.current.value = String(line.quantity); }, [line.quantity]);
   const name = line.name || "Incomplete product";
   const member = line.product_kind !== "non-member";
   const membership = line.product_kind === "membership";
+  const date = !membership && eventDate(line.event_date, { weekday: "long" });
   const recipient = member ? [line.first_name, line.last_name].filter(Boolean).join(" ") : buyerName;
   const audience = membership ? "Membership fee" : member ? "Member product" : "Non-member product";
   const description = recipient ? `${audience} for ${recipient}` : `${audience} - ${member ? "Recipient" : "Account name"} unavailable`;
@@ -25,11 +28,11 @@ function CartLine({ line, busy, change, buyerName }) {
     <div className={styles.details}>
       <h3>{name}</h3>
       <p className={styles.audience} title={description}>{description}</p>
-      <p>{membership ? `Category: ${line.membership_category}` : line.event_title || "Event unavailable"}</p>
+      <p>{membership ? `Category: ${line.membership_category}` : groupTitle(line)}{date && `: ${date}`}</p>
       <p>{validPrice(line.unit_cents) ? `${usd(line.unit_cents)}${membership ? "" : " each"}` : "Price unavailable"}</p>
       {line.issue && <p role="alert" className={styles.error}>{line.issue}</p>}
       {line.changed && <p>Product details have changed. Review the current price and availability.</p>}
-      <form className={styles.controls} onSubmit={(event) => {
+      {change ? <form className={styles.controls} onSubmit={(event) => {
         event.preventDefault();
         if (membership) return;
         const quantity = Number(new FormData(event.currentTarget).get("quantity"));
@@ -43,13 +46,13 @@ function CartLine({ line, busy, change, buyerName }) {
         <button type="button" disabled={busy || (membership && line.removable === false)} onClick={() => change("remove", { itemId: line.id })}>
           <ActionLabel action="delete">Remove</ActionLabel>
         </button>
-      </form>
-      {membership && line.removable === false && <p>This membership has a pending or completed payment and cannot be removed.</p>}
+      </form> : !membership && <p>Quantity {line.quantity}</p>}
+      {change && membership && line.removable === false && <p>This membership has a pending or completed payment and cannot be removed.</p>}
       <p className={styles.lineTotal}>Line total: {validPrice(total) ? usd(total) : "Unavailable"}</p>
     </div>
   </article>;
 }
-CartLine.propTypes = { line: PropTypes.object.isRequired, busy: PropTypes.bool, change: PropTypes.func.isRequired,
+CartLine.propTypes = { line: PropTypes.object.isRequired, busy: PropTypes.bool, change: PropTypes.func,
   buyerName: PropTypes.string };
 
 export default function CartContents({ drawer = false, onNavigate }) {
@@ -105,15 +108,17 @@ export default function CartContents({ drawer = false, onNavigate }) {
         <p>Discounts and any payment fee are shown at checkout.</p>
         {cart.lines.some((line) => line.product_kind === "membership") && <p>Membership fees cannot be discounted.</p>}
         {pendingOrderId ? <p>An earlier checkout is unresolved. <Link
-          to={`/shoppingCheckout?order=${encodeURIComponent(pendingOrderId)}`} onClick={onNavigate}>
+          to={`${accountCommercePath(context.sessionEmail, "shoppingCheckout")}?order=${encodeURIComponent(pendingOrderId)}`} onClick={onNavigate}>
           <ActionLabel action="view">Open pending order</ActionLabel>
         </Link></p> : <>
           {invalid && <p>Resolve unavailable items before checkout.</p>}
-          {Boolean(cart.lines.length) && !invalid && !busy && <button type="button" className={styles.checkout} onClick={() => openPage("/shoppingCheckout")}>
+          {Boolean(cart.lines.length) && !invalid && !busy && <button type="button" className={styles.checkout}
+            onClick={() => openPage(accountCommercePath(context.sessionEmail, "shoppingCheckout"))}>
             <ActionLabel action="checkout">Checkout</ActionLabel>
           </button>}
         </>}
-        {drawer && <button type="button" className={styles.openCart} onClick={() => openPage("/shoppingArea")}>
+        {drawer && <button type="button" className={styles.openCart} disabled={!cart.lines.length} onClick={() =>
+          openPage(accountCommercePath(context.sessionEmail, "shoppingArea"))}>
           <ActionLabel action="openCart">Open Cart</ActionLabel></button>}
       </aside>
     </div>

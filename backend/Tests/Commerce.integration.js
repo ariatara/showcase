@@ -1,14 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { commerceDatabase, seedCommerce, mysqlEnabled } from "./CommerceFixtures.js";
-import { CommerceStore } from "../Utilities/CommerceStore.js";
+import { commerceDatabase, seedCommerce, mysqlEnabled, insertCartItem } from "./CommerceFixtures.js";
+import { CommerceStore, eventCartRows } from "../Utilities/CommerceStore.js";
 
 async function membershipCart(t) {
   const fixture = await mixedStore(t);
   await fixture.db.query("UPDATE members SET membership_status='inactive' WHERE id=101");
   const cart = await fixture.store.cart(101, false);
-  await fixture.db.query(`INSERT INTO commerce_cart_items(cart_id,membership_price_id,member_id,quantity)
-    SELECT ?,id,101,1 FROM membership_prices WHERE category='Adult'`, [cart.id]);
+  const [[price]] = await fixture.db.query("SELECT id FROM membership_prices WHERE category='Adult'");
+  await insertCartItem(fixture.db, "membership", { cart_id: cart.id, membership_price_id: price.id, member_id: 101 });
   return fixture;
 }
 
@@ -31,7 +31,7 @@ test("membership quotes exclude coupons and change when prices change without gr
   assert.equal((await store.context(101)).members.length, 0);
   await assert.rejects(store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: 0 }), { status: 403 });
   const quote = await store.quote(101, "", false);
-  await db.query("INSERT INTO commerce_coupons(code,kind,amount) VALUES('FULL','percent',10000)");
+  await db.query("INSERT INTO commerce_coupons(code,kind,discount_amount) VALUES('FULL','percent',10000)");
   await assert.rejects(store.quote(101, "FULL", false), { status: 400 });
   await db.query("UPDATE membership_prices SET price=120 WHERE category='Adult'");
   assert.notEqual((await store.quote(101, "", false)).hash, quote.hash);
@@ -42,7 +42,7 @@ test("membership quotes exclude coupons and change when prices change without gr
 });
 
 test("owned multi-event cart enforces versions, eligibility and authoritative pricing", { skip: !mysqlEnabled }, async (t) => {
-  const { db, connect } = await commerceDatabase(t);
+  const { db, connect } = await commerceDatabase(t, "current");
   await seedCommerce(db);
   const store = new CommerceStore(connect);
   const catalog = await store.catalog(101, "first");
@@ -55,7 +55,7 @@ test("owned multi-event cart enforces versions, eligibility and authoritative pr
   assert.equal(cart.lines.length, 2);
   const quote = await store.quote(101, "");
   assert.deepEqual(quote.amounts, { subtotal: 4050, discount: 0, fee: 0, total: 4050 });
-  await db.query("INSERT INTO commerce_coupons(code,kind,amount,max_uses) VALUES('SAVE','percent',1000,1)");
+  await db.query("INSERT INTO commerce_coupons(code,kind,discount_amount,max_uses) VALUES('SAVE','percent',1000,1)");
   await store.saveSettings({ version: 1, fee_enabled: true, fee_basis_points: 290, fee_fixed_cents: 30 });
   const discounted = await store.quote(101, "save");
   assert.deepEqual(discounted.amounts, { subtotal: 4050, discount: 405, fee: 136, total: 3781 });
@@ -70,7 +70,7 @@ test("owned multi-event cart enforces versions, eligibility and authoritative pr
 });
 
 async function mixedStore(t) {
-  const fixture = await commerceDatabase(t); await seedCommerce(fixture.db);
+  const fixture = await commerceDatabase(t, "current"); await seedCommerce(fixture.db);
   await fixture.db.query(`INSERT INTO non_member_products(id,name,type,price,inventory,event_url,event_date,image_name)
     VALUES(101,'Public first','Ticket',2.25,5,'first','2026-04-01','public.png'),
     (102,'Public second','Ticket',0,5,'second','2026-04-02',NULL)`);
@@ -151,7 +151,7 @@ test("selected products aggregate stock across recipients before committing any 
 });
 
 test("mixed cart groups colliding product IDs independently, merges quantities and returns one full context", { skip: !mysqlEnabled }, async (t) => {
-  const { store } = await mixedStore(t);
+  const { store, db } = await mixedStore(t);
   let cart = await store.changeCart(101, "add", { productKind: "member", productId: 101, memberId: 101, quantity: 2, version: 0 });
   cart = await store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 2, version: cart.version });
   cart = await store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 1, version: cart.version });
@@ -160,10 +160,33 @@ test("mixed cart groups colliding product IDs independently, merges quantities a
   assert.equal(publicLine.member_id, null); assert.equal(publicLine.product_id, null);
   assert.equal(publicLine.non_member_product_id, 101); assert.equal(publicLine.image_name, "public.png");
   assert.equal(publicLine.available, 5); assert.equal(publicLine.first_name, null);
+  const [stored] = await db.query(`SELECT product_id,event_id,member_id FROM (${eventCartRows}) event_lines ORDER BY member_id IS NULL`);
+  assert.deepEqual(stored, [
+    { product_id: 101, event_id: 101, member_id: 101 },
+    { product_id: 101, event_id: 101, member_id: null },
+  ]);
   const context = await store.context(101);
   assert.deepEqual(context.cart, cart); assert.equal(context.cartCount, 5);
   assert.equal(context.canPurchaseMemberProducts, true); assert.equal(context.members.length, 1);
   assert.equal((await store.quote(101)).amounts.total, 2725);
+  cart = await store.changeCart(101, "update", { itemId: publicLine.id, quantity: 1, version: cart.version });
+  assert.deepEqual((await db.query("SELECT item_version,product_version FROM event_cart_items WHERE id=?", [publicLine.id]))[0],
+    [{ item_version: 3, product_version: 1 }]);
+  await store.changeCart(101, "remove", { itemId: publicLine.id, version: cart.version });
+  const [[saved]] = await db.query("SELECT event_line_state FROM commerce_carts WHERE id=?", [cart.id]);
+  assert.deepEqual(saved.event_line_state, { [cart.lines.find((line) => line.member_id === 101).id]: { member_id: 101 } });
+});
+
+test("a moved product invalidates its old event reference until the cart line is refreshed", { skip: !mysqlEnabled }, async (t) => {
+  const { store, db } = await mixedStore(t);
+  let cart = await store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: 0 });
+  await db.query("UPDATE member_products SET event_url='second',version=version+1 WHERE id=101");
+  cart = await store.cart(101);
+  assert.match(cart.lines[0].issue, /event changed/i);
+  await assert.rejects(store.quote(101), { status: 409 });
+  cart = await store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: cart.version });
+  assert.equal(cart.lines[0].event_id, 102);
+  assert.equal((await db.query("SELECT event_id FROM event_cart_items WHERE id=?", [cart.lines[0].id]))[0][0].event_id, 102);
 });
 
 test("any buyer can buy public products but member details are redacted after claim or current role loss", { skip: !mysqlEnabled }, async (t) => {
@@ -233,8 +256,9 @@ test("mixed carts enforce the 50-line and 99-unit merge boundaries", { skip: !my
   await assert.rejects(store.changeCart(101, "add", { productKind: "non-member", productId: 101, quantity: 1, version: cart.version }), { status: 400 });
   await db.query("INSERT INTO non_member_products(id,name,type,price,inventory,event_url,event_date) VALUES ?",
     [Array.from({ length: 49 }, (_, i) => [200+i, `Extra ${i}`, "Ticket", 1, 5, "first", "2026-04-01"])]);
-  await db.query("INSERT INTO commerce_cart_items(cart_id,non_member_product_id,quantity,product_version) VALUES ?",
-    [Array.from({ length: 49 }, (_, i) => [cart.id, 200+i, 1, 1])]);
+  for (let i = 0; i < 49; i++) await insertCartItem(db, "event", {
+    cart_id: cart.id, non_member_product_id: 200+i, product_version: 1,
+  });
   await assert.rejects(store.changeCart(101, "add", { productId: 101, memberId: 101, quantity: 1, version: cart.version }), { status: 400 });
   cart = await store.changeCart(101, "add", { productKind: "non-member", productId: 200, quantity: 1, version: cart.version });
   assert.equal(cart.lines.length, 50); assert.equal(cart.cartCount, 149);

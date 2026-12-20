@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { productIdentity, productReference, eligibleMember } from "../Utilities/ProductCommerce.js";
+import { productIdentity, productReference, eligibleMember, resolveProductRole } from "../Utilities/ProductCommerce.js";
+
+test("a product's required role takes precedence over other verified roles, including for custom roles", () => {
+  assert.equal(resolveProductRole("Sponsor", ["Member", "Sponsor"]), "Sponsor");
+  assert.throws(() => resolveProductRole("Sponsor", ["Member", "Administrator"]), { status: 403 });
+});
 
 test("trusted product identity preserves member compatibility and rejects inconsistent recipients", () => {
   const member = productIdentity(undefined, 7, 3), publicProduct = productIdentity("non-member", 7);

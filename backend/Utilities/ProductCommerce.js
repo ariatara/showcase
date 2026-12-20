@@ -1,10 +1,21 @@
 import { CommerceError, integer } from "./CommerceMoney.js";
+import { ROLES } from "../Configurations/Roles.js";
+
+const rolePreference = [ROLES.NONMEMBER, ROLES.MEMBER, ROLES.VOLUNTEER, ROLES.ADMINISTRATOR];
+
+export function resolveProductRole(requiredRole, eligibleRoles) {
+  if (requiredRole != null) {
+    if (!eligibleRoles.includes(requiredRole)) throw new CommerceError(403, `${requiredRole} access is required.`);
+    return requiredRole;
+  }
+  return rolePreference.find((role) => eligibleRoles.includes(role)) ?? eligibleRoles[0] ?? null;
+}
 
 export function productMapping(kind = "member", id) {
   if (!["member", "non-member"].includes(kind)) throw new CommerceError(400, "Invalid product kind.");
   id = integer(id, "Product ID");
   return { kind, id, key: `${kind}:${id}`, table: kind === "member" ? "member_products" : "non_member_products",
-    column: kind === "member" ? "product_id" : "non_member_product_id" };
+    column: kind === "member" ? "product_id" : "non_member_product_id", requiredRole: kind === "member" ? ROLES.MEMBER : null };
 }
 
 // Requests without productKind retain the original member-only contract.
@@ -21,6 +32,10 @@ export function productReference(line) {
   if (membership) {
     const id = integer(line.membership_price_id, "Membership price ID");
     return { kind: "membership", id, key: `membership:${id}`, table: "membership_prices", column: "membership_price_id" };
+  }
+  if (member && line.product_snapshot) {
+    // Migration 016 tagged untyped public purchases; remaining untyped event lines are member tickets.
+    return productMapping(line.product_snapshot.product_kind ?? "member", line.product_id);
   }
   return productMapping(member ? "member" : "non-member", member ? line.product_id : line.non_member_product_id);
 }

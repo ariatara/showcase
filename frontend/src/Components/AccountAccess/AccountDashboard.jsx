@@ -1,3 +1,4 @@
+import { useEffect, useState } from "react";
 import { useParams, useMatch, Link, Outlet } from "react-router-dom";
 import Axios from "axios";
 import styles from "../../../css/AccountDashboard.module.css";
@@ -6,9 +7,19 @@ const AccountDashboard = () => {
   Axios.defaults.withCredentials = true;
 
   const { account_email } = useParams();
+  const [account, setAccount] = useState(null);
   const dashboard = useMatch("/accountDashboard/:account_email");
   const registering = useMatch("/accountDashboard/:account_email/registerMember");
-  const fitViewport = Boolean(dashboard || registering);
+  const orders = useMatch("/accountDashboard/:account_email/viewOrders");
+  const shoppingArea = useMatch("/accountDashboard/:account_email/shoppingArea");
+  const checkout = useMatch("/accountDashboard/:account_email/shoppingCheckout");
+  const fitViewport = Boolean(dashboard || registering || orders || shoppingArea || checkout);
+
+  useEffect(() => {
+    Axios.get("http://localhost:3000/account/accountDetails/" + account_email)
+      .then((result) => setAccount(result.data.Result[0]))
+      .catch((error) => console.log(error));
+  }, [account_email]);
 
   return (
     <div className={`container-fluid ${fitViewport ? styles.viewport : "pt-6"}`}>
@@ -51,7 +62,8 @@ const AccountDashboard = () => {
               </li>
               <li className="w-100">
                 <Link
-                  //to={"/accountDashboard/" + account_email + "/viewOrders"}
+                  to={`/accountDashboard/${encodeURIComponent(account_email)}/viewOrders`}
+                  aria-label="View Orders"
                   className="nav-link px-0 align-middle text-white"
                 >
                   <i className="fs-4 bi-bag-fill ms-2"></i>
@@ -61,11 +73,19 @@ const AccountDashboard = () => {
             </ul>
           </div>
         </div>
-        <div className={`col p-0 m-0${registering ? ` ${styles.content}` : ""}${dashboard ? ` ${styles.background}` : ""}`}>
-          <div className="p-2 d-flex justify-content-center shadow">
-            <h3>Account Dashboard</h3>
-          </div>
-          <Outlet></Outlet>
+        <div className={`col p-0 m-0${dashboard || registering || orders || shoppingArea || checkout ? ` ${styles.content}` : ""}`}>
+          {account && (
+            <div className={`${styles.accountHeader} p-2 d-flex justify-content-center shadow`}>
+              <h3 className={styles.accountHolder}>
+                {account.first_name} {account.last_name} ({account.account_email})
+              </h3>
+            </div>
+          )}
+          {dashboard ? (
+            <div className={styles.background}>
+              <Outlet></Outlet>
+            </div>
+          ) : <Outlet></Outlet>}
         </div>
       </div>
     </div>

@@ -1,4 +1,4 @@
-import { galleryFixture } from "./GalleryFixtures.js";
+import { galleryFixture, imageBytes } from "./GalleryFixtures.js";
 import { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 
@@ -10,6 +10,7 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
   gallery.row.view_template = viewTemplate;
   const state = { version: 0, lines: [], catalogReads: 0, captures: 0, captureStatus: "paid", quoteError: "", orders: {}, access,
     accountId: 101, buyerName: "Test Buyer", paymentsEnabled: true, writes: [], contextError: "", mutationError: "", mutationStatus: 409, mutationGate: null,
+    qrStatus: 200, qrReads: 0,
     members: [{ id: 101, first_name: "Test", last_name: "Member", membership_category: "Adult" }],
     memberProducts: [101, 102].map((id) => ({ id, name: id === 101 ? "First ticket" : "Second ticket", type: "Ticket",
       target: "Adult", image_name: "member ticket.png", unit_cents: id === 101 ? 1025 : 2000, available: 5,
@@ -48,6 +49,7 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
     if (path.endsWith("/context")) {
       if (state.contextError) return fail(503, state.contextError);
       return ok({ accountId: state.accountId, buyerName: state.buyerName, csrf: "test-csrf", paymentsEnabled: state.paymentsEnabled,
+        simulatedPayments: state.simulatedPayments,
         canPurchaseMemberProducts: state.access === "member", cart: cart(), cartVersion: state.version, cartCount: cart().cartCount,
         pendingOrderId: Object.values(state.orders).find((order) => !["paid", "completed", "cancelled", "expired", "failed", "refunded", "reversed"].includes(order.status))?.id ?? null,
         members: state.access === "member" ? state.members : [] });
@@ -111,13 +113,20 @@ export async function commerceFixture(page, { access = "member", viewTemplate = 
       if (body.hash !== current.hash) return fail(409, "Cart changed. Review your total.");
       const free = current.amounts.total === 0;
       if (!free && !state.paymentsEnabled) return fail(503, "Purchasing is not enabled.");
-      state.orders[id] = { id, paymentMethod: free ? "none" : "paypal", status: free ? "completed" : "awaiting_approval",
-        amounts: current.amounts, items: state.lines.map((line) => ({ ...line, cartItemId: line.id,
-          eventTitle: line.event_title, membershipCategory: line.membership_category, memberName: line.member_id ? `${line.first_name} ${line.last_name}` : null })),
-        approvalUrl: free ? null : "https://www.sandbox.paypal.com/checkoutnow?token=test" };
+      const simulated = !free && state.simulatedPayments;
+      state.orders[id] = { id, paymentMethod: free ? "none" : simulated ? "development" : "paypal",
+        status: free ? "completed" : simulated ? "paid" : "awaiting_approval",
+        amounts: current.amounts, items: state.lines.map(({ member_id, ...line }) => ({ ...line, cartItemId: line.id,
+          eventTitle: line.event_title, membershipCategory: line.membership_category, memberName: member_id ? `${line.first_name} ${line.last_name}` : null })),
+        approvalUrl: free || simulated ? null : "https://www.sandbox.paypal.com/checkoutnow?token=test" };
       requestKeys.set(body.key, id);
-      if (free) consume(state.orders[id]);
+      if (free || simulated) consume(state.orders[id]);
       return ok(state.orders[id]);
+    }
+    if (path === `/account/commerce/orders/${id}/event-qr.png` && method === "GET") {
+      state.qrReads++;
+      if (state.qrStatus !== 200) return fail(state.qrStatus, "QR not available.");
+      return route.fulfill({ contentType: "image/png", body: imageBytes(410, 410) });
     }
     if (path.includes("/orders/")) {
       if (path.endsWith("/capture") && !["paid", "completed"].includes(state.orders[id].status)) {

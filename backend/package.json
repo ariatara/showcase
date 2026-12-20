@@ -7,6 +7,8 @@
     "test": "node --test Tests/*.test.js",
     "test:integration": "node --test Tests/*.integration.js",
     "payments:reconcile": "node Jobs/ReconcilePayments.js",
+    "orders:qr": "node Jobs/GenerateOrderEventQrs.js",
+    "dev": "nodemon index.js --dev",
     "start": "nodemon index.js"
   },
   "keywords": [],
@@ -25,6 +27,11 @@
     "mysql": "^2.18.1",
     "mysql2": "^3.11.5",
     "nodemon": "^3.1.7",
-    "path": "^0.12.7"
+    "path": "^0.12.7",
+    "qrcode": "^1.5.4"
+  },
+  "devDependencies": {
+    "jsqr": "^1.4.0",
+    "pngjs": "^7.0.0"
   }
 }

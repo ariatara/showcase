@@ -145,10 +145,12 @@ export const productTypesAdminAccess = (request, response) => {
 };
 
 export const allAccountsAdminAccess = (request, response) => {
-  const SQLQuery = "SELECT * FROM accounts";
+  const SQLQuery = `SELECT a.*,
+    COALESCE((SELECT GROUP_CONCAT(r.account_role ORDER BY r.account_role SEPARATOR ',')
+      FROM account_roles r WHERE r.account_email=a.account_email),'') AS assigned_roles
+    FROM accounts a`;
   DatastoreConnection.query(
     SQLQuery,
-    [request.body.category],
     (error, result) => {
       if (error)
         return response.json({
@@ -249,25 +251,34 @@ export const deleteAccountRoleAdminAccess = (request, response) => {
   });
 };
 
+const memberProfileColumns = "m.id,m.account_email,m.first_name,m.last_name,m.age_group,m.member_email,m.membership_category,m.membership_date,m.membership_status";
+
 export const allMembersAdminAccess = (request, response) => {
-  const SQLQuery = "SELECT * FROM members";
-  DatastoreConnection.query(
-    SQLQuery,
-    [request.body.category],
-    (error, result) => {
-      if (error)
-        return response.json({
-          Status: false,
-          Error: "Get members failed.",
-        });
-      return response.json({ Status: true, Result: result });
-    }
-  );
+  const SQLQuery = `SELECT ${memberProfileColumns},
+    (SELECT CAST(ROUND(i.unit_price * 100) AS SIGNED)
+      FROM membership_order_items i
+      JOIN commerce_orders o ON o.id=i.order_id
+      JOIN accounts a ON a.id=o.account_id AND a.account_email=m.account_email
+      WHERE JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot,'$.memberEmail'))=m.member_email
+        AND JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot,'$.membershipCategory'))=m.membership_category
+        AND o.created_at>=m.membership_date
+        AND ((o.status='paid' AND o.payment_method='paypal' AND NULLIF(TRIM(o.capture_id),'') IS NOT NULL)
+          OR (o.status='completed' AND o.payment_method='none'))
+      ORDER BY o.created_at DESC,o.id DESC LIMIT 1) AS membership_price_paid_cents
+    FROM members m`;
+  DatastoreConnection.query(SQLQuery, (error, result) => {
+    if (error)
+      return response.json({
+        Status: false,
+        Error: "Get members failed.",
+      });
+    return response.json({ Status: true, Result: result });
+  });
 };
 
 export const memberAdminAccess = (request, response) => {
   const id = request.params.id;
-  const SQLQuery = "SELECT * FROM members WHERE id = ?";
+  const SQLQuery = `SELECT ${memberProfileColumns} FROM members m WHERE m.id = ?`;
   DatastoreConnection.query(SQLQuery, [id], (error, result) => {
     if (error)
       return response.json({

@@ -139,7 +139,7 @@ test("Festive exposes compact product counts without cart controls", async ({ pa
   await expect(page.locator('[data-event-template="festive"]')).toBeVisible();
   await page.getByLabel("Count for First ticket").fill("2");
   await expect(page.getByLabel("Count for First ticket")).toHaveValue("2");
-  await expect(page.getByRole("button", { name: "Add to cart" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Add to Cart" })).toHaveCount(0);
   expect(state.lines).toHaveLength(0);
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
 });

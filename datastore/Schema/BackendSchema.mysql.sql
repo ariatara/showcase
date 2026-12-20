@@ -1,6 +1,7 @@
--- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 010.
+-- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 028.
 -- For existing databases, apply only missing migrations in order instead of rerunning this script.
--- Do not apply migrations 001-009 after installing this consolidated schema.
+-- Do not apply included migrations after installing this consolidated schema.
+-- Monetary values use order currency units (currently USD); percentage rates use whole basis points.
 
 /*
 showcase Accounts
@@ -42,7 +43,7 @@ showcase Membership Prices
 CREATE TABLE IF NOT EXISTS showcase.membership_prices ( 
 	id                   INT    NOT NULL AUTO_INCREMENT   PRIMARY KEY,
 	category             VARCHAR(64)    NOT NULL   ,
-	price                INT    NOT NULL   
+	price                DECIMAL(12,2) NOT NULL
  ) engine=InnoDB;
 
 ALTER TABLE showcase.membership_prices ADD CONSTRAINT unq_membership_prices_membership_categories UNIQUE (category);
@@ -89,6 +90,7 @@ CREATE TABLE IF NOT EXISTS showcase.members (
 	membership_category  VARCHAR(64)    NOT NULL   ,
 	membership_date      DATETIME  DEFAULT (CURRENT_TIMESTAMP)  NOT NULL   ,
 	membership_status    VARCHAR(16) NOT NULL DEFAULT 'active',
+    registration_cart_item_id INT NULL UNIQUE,
 	CONSTRAINT chk_membership_status CHECK(membership_status IN ('active','inactive')),
 	CONSTRAINT unq_members UNIQUE ( member_email ) 
  ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
@@ -235,96 +237,178 @@ ALTER TABLE showcase.non_member_products ADD CONSTRAINT fk_non_member_products_e
 ALTER TABLE showcase.non_member_products ADD CONSTRAINT fk_non_member_products_type_product_types_name FOREIGN KEY ( `type` ) REFERENCES showcase.product_types( `type` ) ON DELETE NO ACTION ON UPDATE NO ACTION;
 
 /*
-showcase Commerce
+showcase orders
 */
 
-CREATE TABLE IF NOT EXISTS showcase.commerce_carts (
-    id INT AUTO_INCREMENT PRIMARY KEY, account_id INT NOT NULL UNIQUE, version INT NOT NULL DEFAULT 0,
-    FOREIGN KEY (account_id) REFERENCES showcase.accounts(id)
+CREATE TABLE IF NOT EXISTS showcase.order_carts (
+    id                   INT AUTO_INCREMENT PRIMARY KEY, 
+	account_id           INT NOT NULL UNIQUE, 
+	cart_version         INT NOT NULL DEFAULT 0,
+    UNIQUE KEY uq_membership_cart_owner(id,account_id),
+    event_line_state     JSON NOT NULL DEFAULT (JSON_OBJECT()),
+    CHECK(JSON_TYPE(event_line_state)='OBJECT'),
+    
+	FOREIGN KEY (account_id) REFERENCES showcase.accounts(id)
 ) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS showcase.commerce_cart_items (
-    id INT AUTO_INCREMENT PRIMARY KEY, cart_id INT NOT NULL, product_id INT NULL, member_id INT NULL,
-    quantity INT NOT NULL, version INT NOT NULL DEFAULT 1, product_version INT NULL,
-    UNIQUE(cart_id,product_id,member_id), CHECK(quantity BETWEEN 1 AND 99),
-    FOREIGN KEY(cart_id) REFERENCES showcase.commerce_carts(id) ON DELETE CASCADE,
-    FOREIGN KEY(product_id) REFERENCES showcase.member_products(id),
-    FOREIGN KEY(member_id) REFERENCES showcase.members(id),
-    non_member_product_id INT NULL,
-    CONSTRAINT unq_cart_non_member UNIQUE(cart_id,non_member_product_id),
-    CONSTRAINT fk_cart_non_member_product FOREIGN KEY(non_member_product_id) REFERENCES showcase.non_member_products(id),
-    membership_price_id INT NULL,
-    CONSTRAINT unq_cart_membership UNIQUE(cart_id,membership_price_id,member_id),
-    CONSTRAINT fk_cart_membership FOREIGN KEY(membership_price_id) REFERENCES showcase.membership_prices(id),
-    CONSTRAINT chk_cart_product CHECK (
-        (membership_price_id IS NULL AND product_version IS NOT NULL AND
-            ((product_id IS NOT NULL AND non_member_product_id IS NULL AND member_id IS NOT NULL) OR
-             (product_id IS NULL AND non_member_product_id IS NOT NULL AND member_id IS NULL))) OR
-        (membership_price_id IS NOT NULL AND product_id IS NULL AND non_member_product_id IS NULL AND
-            member_id IS NOT NULL AND quantity=1 AND product_version IS NULL))
+
+CREATE TABLE IF NOT EXISTS showcase.event_cart_items (
+    id INT PRIMARY KEY,
+    cart_id INT NOT NULL,
+    product_id INT NOT NULL,
+    product_role VARCHAR(64) NULL,
+    event_id INT NOT NULL,
+    product_quantity INT NOT NULL,
+    item_version INT NOT NULL DEFAULT 1,
+    product_version INT NOT NULL,
+    INDEX(product_id),
+    CHECK(product_quantity BETWEEN 1 AND 99),
+    CHECK(product_id > 0),
+    FOREIGN KEY(cart_id) REFERENCES showcase.order_carts(id) ON DELETE CASCADE,
+    FOREIGN KEY(event_id) REFERENCES showcase.events(id)
 ) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS showcase.commerce_coupons (
-    id INT AUTO_INCREMENT PRIMARY KEY, code VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
-    kind VARCHAR(16) NOT NULL, amount BIGINT NOT NULL, active BOOLEAN NOT NULL DEFAULT TRUE,
-    starts_at DATETIME NULL, ends_at DATETIME NULL, max_uses INT NULL, per_account INT NULL,
-    version INT NOT NULL DEFAULT 1,
-    CHECK(kind IN ('percent','fixed')), CHECK(amount > 0),
-    CHECK(kind <> 'percent' OR amount <= 10000),
-    CHECK(max_uses IS NULL OR max_uses > 0), CHECK(per_account IS NULL OR per_account > 0),
+
+CREATE TABLE IF NOT EXISTS showcase.membership_cart_items (
+    id INT PRIMARY KEY,
+    cart_id INT NOT NULL,
+    membership_price_id INT NOT NULL,
+    account_id INT NOT NULL,
+    product_quantity INT NOT NULL DEFAULT 1,
+    item_version INT NOT NULL DEFAULT 1,
+    CHECK(product_quantity=1),
+    FOREIGN KEY(cart_id,account_id) REFERENCES showcase.order_carts(id,account_id) ON DELETE CASCADE,
+    FOREIGN KEY(membership_price_id) REFERENCES showcase.membership_prices(id),
+    FOREIGN KEY(account_id) REFERENCES showcase.accounts(id)
+) ENGINE=InnoDB;
+
+ALTER TABLE showcase.members ADD CONSTRAINT fk_member_registration_cart_item FOREIGN KEY(registration_cart_item_id)
+    REFERENCES showcase.membership_cart_items(id) ON DELETE SET NULL;
+
+CREATE TABLE IF NOT EXISTS showcase.discount_coupons (
+    id                   INT AUTO_INCREMENT PRIMARY KEY, 
+	discount_code        VARCHAR(32) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+    discount_kind        VARCHAR(16) NOT NULL, 
+	discount_amount      DECIMAL(19,2) NOT NULL,
+	discount_active      BOOLEAN NOT NULL DEFAULT TRUE,
+    starts_at            DATETIME NULL, 
+	ends_at              DATETIME NULL, 
+	maximum_use          INT NULL, 
+	per_account_use      INT NULL,
+    discount_version     INT NOT NULL DEFAULT 1,
+
+    CHECK(discount_kind IN ('percent','fixed')), CHECK(discount_amount > 0),
+    CHECK(discount_kind <> 'percent' OR (discount_amount <= 10000 AND MOD(discount_amount,1) = 0)),
+    CHECK(maximum_use IS NULL OR maximum_use > 0), CHECK(per_account_use IS NULL OR per_account_use > 0),
     CHECK(ends_at IS NULL OR starts_at IS NULL OR ends_at > starts_at)
 ) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS showcase.commerce_settings (
-    id INT PRIMARY KEY, fee_enabled BOOLEAN NOT NULL DEFAULT FALSE,
-    fee_basis_points INT NOT NULL DEFAULT 0, fee_fixed_cents BIGINT NOT NULL DEFAULT 0,
-    version INT NOT NULL DEFAULT 1, CHECK(id = 1),
-    CHECK(fee_basis_points BETWEEN 0 AND 10000), CHECK(fee_fixed_cents BETWEEN 0 AND 100000000)
+
+CREATE TABLE IF NOT EXISTS showcase.order_settings (
+    id                   INT PRIMARY KEY, 
+	fee_enabled          BOOLEAN NOT NULL DEFAULT FALSE,
+    fee_basis_points     INT NOT NULL DEFAULT 0, 
+	fee_fixed_amount     DECIMAL(19,2) NOT NULL DEFAULT 0,
+	last_cart_item_id    INT UNSIGNED NOT NULL DEFAULT 0 CHECK(last_cart_item_id <= 2147483647),
+    settings_version     INT NOT NULL DEFAULT 1, CHECK(id = 1),
+
+    CHECK(fee_basis_points BETWEEN 0 AND 10000), CHECK(fee_fixed_amount BETWEEN 0 AND 1000000.00)
 ) ENGINE=InnoDB;
-INSERT IGNORE INTO showcase.commerce_settings(id) VALUES(1);
-CREATE TABLE IF NOT EXISTS showcase.commerce_orders (
-    id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, account_id INT NOT NULL,
-    cart_version INT NOT NULL, status VARCHAR(32) NOT NULL DEFAULT 'creating_payment',
-    subtotal_cents BIGINT NOT NULL, discount_cents BIGINT NOT NULL, fee_cents BIGINT NOT NULL, total_cents BIGINT NOT NULL,
-    currency CHAR(3) NOT NULL DEFAULT 'USD', pricing JSON NOT NULL, coupon_id INT NULL,
-    idempotency_key VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, payload_hash CHAR(64) NOT NULL,
-    paypal_order_id VARCHAR(64) NULL UNIQUE, capture_id VARCHAR(64) NULL UNIQUE, approval_url TEXT NULL,
-    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6), expires_at DATETIME(6) NOT NULL,
-    updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
-    UNIQUE(account_id,idempotency_key), INDEX(status,expires_at),
-    FOREIGN KEY(account_id) REFERENCES showcase.accounts(id), FOREIGN KEY(coupon_id) REFERENCES showcase.commerce_coupons(id),
-    CHECK(currency = 'USD'), CHECK(subtotal_cents >= 0 AND discount_cents >= 0 AND fee_cents >= 0),
-    CHECK(status IN ('creating_payment','awaiting_approval','capture_in_progress','payment_pending','paid','cancelled','expired','failed','reconciliation_required','refunded','reversed','completed')),
-    CHECK(total_cents >= 0 AND total_cents = subtotal_cents - discount_cents + fee_cents),
-    payment_method VARCHAR(16) NOT NULL DEFAULT 'paypal',
+
+CREATE TABLE IF NOT EXISTS showcase.product_orders (
+    id                   CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, 
+	account_id           INT NOT NULL,
+    cart_version         INT NOT NULL, 
+	order_status         VARCHAR(32) NOT NULL DEFAULT 'creating_payment',
+    order_subtotal       DECIMAL(19,2) NOT NULL,
+	order_discount       DECIMAL(19,2) NOT NULL,
+	order_fee            DECIMAL(19,2) NOT NULL,
+	order_total          DECIMAL(19,2) NOT NULL,
+    order_currency       CHAR(3) NOT NULL DEFAULT 'USD', 
+	order_pricing        JSON NOT NULL, 
+	discount_coupon_id   INT NULL,
+    idempotency_key      VARCHAR(64) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, 
+	payload_hash         CHAR(64) NOT NULL,
+    payment_order_id     VARCHAR(64) NULL UNIQUE,
+	payment_id           VARCHAR(64) NULL UNIQUE,
+    payment_approval_url TEXT NULL,
+    order_created_at     DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+	checkout_expires_at  DATETIME(6) NOT NULL,
+    order_updated_at     DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
+	payment_method       VARCHAR(16) NOT NULL DEFAULT 'paypal',
+
+    UNIQUE(account_id,idempotency_key), INDEX(order_status,checkout_expires_at),
+    FOREIGN KEY(account_id) REFERENCES showcase.accounts(id), FOREIGN KEY(discount_coupon_id) REFERENCES showcase.discount_coupons(id),
+    CHECK(order_currency = 'USD'), CHECK(order_subtotal >= 0 AND order_discount >= 0 AND order_fee >= 0),
+    CHECK(order_status IN ('creating_payment','awaiting_approval','collection_pending','payment_pending','paid','cancelled','expired','failed','reconciliation_required','refunded','reversed','completed')),
+    CHECK(order_total >= 0 AND order_total = order_subtotal - order_discount + order_fee),
     CONSTRAINT chk_order_payment_method CHECK (
-        (payment_method = 'paypal' AND total_cents > 0 AND status <> 'completed') OR
-        (payment_method = 'none' AND status = 'completed' AND total_cents = 0 AND fee_cents = 0 AND
-            paypal_order_id IS NULL AND capture_id IS NULL AND approval_url IS NULL))
+        (payment_method = 'paypal' AND order_total > 0 AND order_status <> 'completed') OR
+        (payment_method = 'none' AND order_status = 'completed' AND order_total = 0 AND order_fee = 0 AND
+            payment_order_id IS NULL AND payment_id IS NULL AND payment_approval_url IS NULL))
 ) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS showcase.commerce_order_items (
-    id INT AUTO_INCREMENT PRIMARY KEY, order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
-    product_id INT NULL, event_id INT NULL, member_id INT NULL,
-    cart_item_id INT NOT NULL, cart_item_version INT NOT NULL, product_version INT NULL,
-    quantity INT NOT NULL, unit_cents BIGINT NOT NULL, snapshot JSON NOT NULL,
+
+CREATE TABLE IF NOT EXISTS showcase.order_event_qr_codes (
+    order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    token_hash BINARY(32) NULL UNIQUE,
+    qr_png BLOB NULL,
+    payload_version SMALLINT UNSIGNED NOT NULL DEFAULT 1,
+    state ENUM('pending','retry','failed','ready') NOT NULL DEFAULT 'pending',
+    attempt_count INT UNSIGNED NOT NULL DEFAULT 0,
+    next_retry_at DATETIME(6) NULL DEFAULT CURRENT_TIMESTAMP(6),
+    created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+    generated_at DATETIME(6) NULL,
+    failure_code VARCHAR(32) NULL,
+    INDEX(state,next_retry_at,order_id),
+    FOREIGN KEY(order_id) REFERENCES showcase.product_orders(id),
+    CHECK ((state='ready' AND token_hash IS NOT NULL AND qr_png IS NOT NULL AND OCTET_LENGTH(qr_png)>0
+            AND generated_at IS NOT NULL AND failure_code IS NULL) OR
+           (state IN ('pending','retry','failed') AND token_hash IS NULL AND qr_png IS NULL AND generated_at IS NULL)),
+    CHECK ((state IN ('pending','retry')) = (next_retry_at IS NOT NULL))
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS showcase.event_order_items (
+    id                   INT AUTO_INCREMENT PRIMARY KEY, 
+	order_id             CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    product_id           INT NOT NULL,
+	product_role         VARCHAR(64) NULL,
+	event_id             INT NOT NULL,
+    cart_item_id         INT NOT NULL, 
+	cart_item_version    INT NOT NULL, 
+	product_version      INT NOT NULL,
+    product_quantity     INT NOT NULL, 
+	unit_price           DECIMAL(19,2) NOT NULL,
+	product_snapshot     JSON NOT NULL,
+
     INDEX(cart_item_id),
-    FOREIGN KEY(order_id) REFERENCES showcase.commerce_orders(id), FOREIGN KEY(product_id) REFERENCES showcase.member_products(id),
-    FOREIGN KEY(event_id) REFERENCES showcase.events(id), FOREIGN KEY(member_id) REFERENCES showcase.members(id),
-    CHECK(quantity BETWEEN 1 AND 99), CHECK(unit_cents >= 0),
-    non_member_product_id INT NULL,
-    CONSTRAINT fk_order_non_member_product FOREIGN KEY(non_member_product_id) REFERENCES showcase.non_member_products(id),
-    membership_price_id INT NULL,
-    CONSTRAINT fk_order_membership FOREIGN KEY(membership_price_id) REFERENCES showcase.membership_prices(id),
-    CONSTRAINT chk_order_product CHECK (
-        (membership_price_id IS NULL AND product_version IS NOT NULL AND event_id IS NOT NULL AND
-            ((product_id IS NOT NULL AND non_member_product_id IS NULL AND member_id IS NOT NULL) OR
-             (product_id IS NULL AND non_member_product_id IS NOT NULL AND member_id IS NULL))) OR
-        (membership_price_id IS NOT NULL AND product_id IS NULL AND non_member_product_id IS NULL AND
-            event_id IS NULL AND quantity=1 AND product_version IS NULL))
+    FOREIGN KEY(order_id) REFERENCES showcase.product_orders(id),
+    FOREIGN KEY(event_id) REFERENCES showcase.events(id),
+    CHECK(product_quantity BETWEEN 1 AND 99), CHECK(unit_price >= 0), CHECK(product_id > 0)
 ) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS showcase.commerce_reservations (
-    order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, product_id INT NULL,
-    quantity INT NOT NULL, state VARCHAR(16) NOT NULL DEFAULT 'active',
+
+CREATE TABLE IF NOT EXISTS showcase.membership_order_items (
+    id                   INT AUTO_INCREMENT PRIMARY KEY,
+    order_id             CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL,
+    membership_price_id  INT NOT NULL,
+    product_role         VARCHAR(64) NULL,
+    cart_item_id         INT NOT NULL,
+    cart_item_version    INT NOT NULL,
+    product_quantity     INT NOT NULL DEFAULT 1,
+    unit_price           DECIMAL(19,2) NOT NULL,
+    product_snapshot     JSON NOT NULL,
+
+    INDEX(cart_item_id),
+    FOREIGN KEY(order_id) REFERENCES showcase.product_orders(id),
+    FOREIGN KEY(membership_price_id) REFERENCES showcase.membership_prices(id),
+    CHECK(product_quantity = 1), CHECK(unit_price >= 0)
+) ENGINE=InnoDB;
+
+CREATE TABLE IF NOT EXISTS showcase.order_reservations (
+    order_id             CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NOT NULL, 
+	product_id           INT NULL,
+    quantity             INT NOT NULL, 
+	state                VARCHAR(16) NOT NULL DEFAULT 'active',
+
     INDEX(product_id,state), CHECK(quantity > 0),
     CHECK(state IN ('active','consumed','released')),
-    FOREIGN KEY(order_id) REFERENCES showcase.commerce_orders(id), FOREIGN KEY(product_id) REFERENCES showcase.member_products(id),
+    FOREIGN KEY(order_id) REFERENCES showcase.product_orders(id), FOREIGN KEY(product_id) REFERENCES showcase.member_products(id),
     id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
     non_member_product_id INT NULL,
     CONSTRAINT unq_reservation_member UNIQUE(order_id,product_id),
@@ -335,18 +419,27 @@ CREATE TABLE IF NOT EXISTS showcase.commerce_reservations (
         (product_id IS NOT NULL AND non_member_product_id IS NULL) OR
         (product_id IS NULL AND non_member_product_id IS NOT NULL))
 ) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS showcase.commerce_coupon_redemptions (
-    order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, coupon_id INT NOT NULL, account_id INT NOT NULL,
-    state VARCHAR(16) NOT NULL DEFAULT 'reserved', INDEX(coupon_id,state,account_id),
+
+CREATE TABLE IF NOT EXISTS showcase.coupon_redemptions (
+    order_id             CHAR(36) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY, 
+	coupon_id            INT NOT NULL, 
+	account_id           INT NOT NULL,
+    state                VARCHAR(16) NOT NULL DEFAULT 'reserved', 
+
+	INDEX(coupon_id,state,account_id),
     CHECK(state IN ('reserved','consumed','released')),
-    FOREIGN KEY(order_id) REFERENCES showcase.commerce_orders(id), FOREIGN KEY(coupon_id) REFERENCES showcase.commerce_coupons(id),
+    FOREIGN KEY(order_id) REFERENCES showcase.product_orders(id), FOREIGN KEY(coupon_id) REFERENCES showcase.discount_coupons(id),
     FOREIGN KEY(account_id) REFERENCES showcase.accounts(id)
 ) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS showcase.commerce_payment_events (
-    id VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
-    order_id CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL, event_type VARCHAR(100) NOT NULL,
-    processed BOOLEAN NOT NULL DEFAULT FALSE, received_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-    FOREIGN KEY(order_id) REFERENCES showcase.commerce_orders(id)
+
+CREATE TABLE IF NOT EXISTS showcase.order_payments (
+    id                   VARCHAR(128) CHARACTER SET ascii COLLATE ascii_bin PRIMARY KEY,
+    order_id             CHAR(36) CHARACTER SET ascii COLLATE ascii_bin NULL, 
+	event_type           VARCHAR(100) NOT NULL,
+    processed            BOOLEAN NOT NULL DEFAULT FALSE, 
+	received_at          DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+
+    FOREIGN KEY(order_id) REFERENCES showcase.product_orders(id)
 ) ENGINE=InnoDB;
 
 /*
@@ -354,11 +447,12 @@ showcase Password Reset
 */
 
 CREATE TABLE IF NOT EXISTS showcase.password_reset (
-	id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
-	account_email VARCHAR(128) NOT NULL,
+	id                   INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+	account_email        VARCHAR(128) NOT NULL,
 	old_account_password VARCHAR(256),
-	reset_code INT NOT NULL,
-	expiry_date DATETIME  DEFAULT (DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)) NOT NULL,
+	reset_code           INT NOT NULL,
+	expiry_date          DATETIME DEFAULT (DATE_ADD(CURRENT_TIMESTAMP, INTERVAL 15 MINUTE)) NOT NULL,
+	
 	CONSTRAINT unq_accounts UNIQUE ( account_email )
 );
 
@@ -381,3 +475,5 @@ INSERT IGNORE INTO showcase.membership_categories
 		
 INSERT IGNORE INTO showcase.membership_prices
 	(category, price) VALUES ("Adult", 100), ("Kid", 30), ("Senior", 75), ("Student", 50), ("Youth", 50);
+
+INSERT IGNORE INTO showcase.order_settings(id) VALUES(1);

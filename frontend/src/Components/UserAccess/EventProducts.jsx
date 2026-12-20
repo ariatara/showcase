@@ -153,9 +153,9 @@ function Catalog({ catalog, audience }) {
         <ActionLabel action="login">Sign in to add</ActionLabel></Link> : cart.status === "error" ?
         <p role="alert">{cart.error.message} <button type="button" className={styles.action} onClick={cart.refresh}>Reload cart</button></p> :
         <button type="button" className={styles.action} onClick={add} disabled={!permitted || cart.busy || !selected.length}>
-          <ActionLabel action="cart">{cart.busy ? "Updating cart..." : "Add to cart"}</ActionLabel></button>}
+          <ActionLabel action="cart">{cart.busy ? "Updating cart..." : "Add to Cart"}</ActionLabel></button>}
       {error && !choosing && <p role="alert">{error}</p>}
-      {added && <p role="status">Added to your cart. <button ref={successRef} type="button" className={styles.action} onClick={cart.openDrawer}>
+      {added && <p role="status"><button ref={successRef} type="button" className={styles.action} onClick={cart.openDrawer}>
         <ActionLabel action="openCart">Open Cart</ActionLabel></button></p>}
     </div>}
     {choosing && <Popup ref={dialogRef} role="dialog" title="Choose members" aria-label="Choose members for selected products"

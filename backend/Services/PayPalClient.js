@@ -76,9 +76,9 @@ export class PayPalClient {
       purchase_units: [{ reference_id: order.id, custom_id: order.id, invoice_id: order.id,
         payee: { merchant_id: this.config.merchantId },
         ...(order.items?.length ? { items: order.items.map((item) => ({
-          name: [...item.snapshot.name].slice(0, 127).join(""),
+          name: [...item.product_snapshot.name].slice(0, 127).join(""),
           // A pending legacy create retry must retain its original provider payload.
-          sku: item.product_id != null && item.snapshot.product_kind == null ? String(item.product_id) : productReference(item).key,
+          sku: item.product_id != null && item.product_snapshot.product_kind == null ? String(item.product_id) : productReference(item).key,
           quantity: String(item.quantity), unit_amount: money(item.unit_cents),
         })) } : {}),
         amount: { ...money(order.total_cents), breakdown: { item_total: money(order.subtotal_cents),

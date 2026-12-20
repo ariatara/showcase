@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { ShoppingCart, User } from "phosphor-react";
 import Axios from "axios";
 import { loginDisplayFromCookies } from "../../Utilities/LoginDisplay";
@@ -318,7 +318,9 @@ const NavigationBar = () => {
             </button>
           </li>}
           {identity && <li className={styles.identity} aria-label={`Signed in as ${identity.firstName}`}>
-            <User size={24} aria-hidden="true" />
+            {cart.sessionEmail ? <Link to={`/accountDashboard/${encodeURIComponent(cart.sessionEmail)}/viewOrders`}
+              className="text-white" aria-label="My orders" title="My orders"><User size={24} aria-hidden="true" /></Link>
+              : <User size={24} aria-hidden="true" />}
             <span className={styles.name} title={identity.firstName}>{identity.firstName}</span>
             <button type="button" className={`${styles.logout} btn btn-danger`} aria-label="Logout" title="Logout"
               onClick={handleLogout} disabled={loggingOut} aria-busy={loggingOut}>

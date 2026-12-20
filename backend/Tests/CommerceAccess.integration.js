@@ -10,7 +10,7 @@ import { OrderService } from "../Utilities/OrderService.js";
 import { commerceRouters } from "../Routes/CommerceRoutes.js";
 
 test("commerce endpoints enforce verified identity, current roles, ownership and CSRF", { skip: !mysqlEnabled }, async (t) => {
-  const { db, connect } = await commerceDatabase(t); await seedCommerce(db);
+  const { db, connect } = await commerceDatabase(t, "current"); await seedCommerce(db);
   const store = new CommerceStore(connect), config = { origin: "http://localhost:5173", enabled: false };
   const routes = commerceRouters(store, new OrderService(store, { config }), config);
   const app = Express(); app.use(Express.json()); app.use(CookieParser());
@@ -65,7 +65,7 @@ test("commerce endpoints enforce verified identity, current roles, ownership and
 });
 
 test("event product catalogs keep non-member products public and require the Member JWT claim for member products", { skip: !mysqlEnabled }, async (t) => {
-  const { db, connect } = await commerceDatabase(t); await seedCommerce(db);
+  const { db, connect } = await commerceDatabase(t, "current"); await seedCommerce(db);
   const store = new CommerceStore(connect), config = { origin: "http://localhost:5173", enabled: false };
   const routes = commerceRouters(store, new OrderService(store, { config }), config);
   const app = Express(); app.use(CookieParser());
@@ -111,7 +111,7 @@ test("event product catalogs keep non-member products public and require the Mem
 });
 
 test("buyer API protects typed member mutations and account-owned mixed/free checkout without requiring a Member role", { skip: !mysqlEnabled }, async (t) => {
-  const { db, connect } = await commerceDatabase(t); await seedCommerce(db);
+  const { db, connect } = await commerceDatabase(t, "current"); await seedCommerce(db);
   await db.query("DELETE FROM account_roles WHERE account_email='two@example.invalid'");
   await db.query("INSERT INTO non_member_products(id,name,type,price,inventory,event_url,event_date) VALUES(101,'Free public','Ticket',0,10,'first','2026-04-01')");
   const store = new CommerceStore(connect), config = { origin: "http://localhost:5173", enabled: false };
@@ -146,9 +146,11 @@ test("buyer API protects typed member mutations and account-owned mixed/free che
   const otherCookie = token(101, ["Member"]), otherContext = (await request("/context", otherCookie)).Result;
   assert.equal((await request(`/cart/items/${added.Result.lines[0].id}`, otherCookie, { version: 0 }, otherContext.csrf, "DELETE")).status, 404);
   const quote = (await request("/checkout/quote", cookie, {}, context.csrf)).Result;
-  const order = await request("/checkout", cookie, { hash: quote.hash, key: "public-free-checkout", total: 100 }, context.csrf);
+  const order = await request("/checkout", cookie, { hash: quote.hash, key: "public-free-checkout", total: 100, product_role: "Member" }, context.csrf);
   assert.equal(order.status, 200); assert.equal(order.Result.status, "completed"); assert.equal(order.Result.paymentMethod, "none");
   assert.equal(order.Result.items[0].memberName, null);
+  const [[publicItem]] = await db.query("SELECT product_id,product_role FROM event_order_items WHERE order_id=?", [order.Result.id]);
+  assert.deepEqual(publicItem, { product_id: 101, product_role: null });
   assert.equal((await request(`/orders/${order.Result.id}`, otherCookie)).status, 404);
   for (const action of ["capture", "cancel"]) {
     assert.equal((await request(`/orders/${order.Result.id}/${action}`, cookie, {}, context.csrf)).Result.status, "completed");
@@ -156,4 +158,32 @@ test("buyer API protects typed member mutations and account-owned mixed/free che
   }
   const completed = (await request("/context", cookie)).Result;
   assert.equal(completed.cartCount, 0); assert.equal(completed.pendingOrderId, null);
+
+  await db.query("INSERT INTO role_types(role) VALUES('Sponsor')");
+  await db.query("INSERT INTO account_roles(account_email,account_role) VALUES('two@example.invalid','Sponsor')");
+  const sponsor = token(102, ["Administrator", "Sponsor"]), sponsorContext = (await request("/context", sponsor)).Result;
+  assert.equal((await request("/cart/items", sponsor, { ...body, version: sponsorContext.cart.version }, sponsorContext.csrf)).status, 200);
+  assert.equal((await db.query("SELECT product_role FROM event_cart_items"))[0][0].product_role, "Sponsor");
+  const sponsorQuote = (await request("/checkout/quote", sponsor, {}, sponsorContext.csrf)).Result;
+  const sponsorOrder = await request("/checkout", sponsor, { hash: sponsorQuote.hash, key: "sponsor-checkout", product_role: "Administrator" }, sponsorContext.csrf);
+  assert.equal(sponsorOrder.status, 200);
+  const [[sponsorItem]] = await db.query("SELECT product_role FROM event_order_items WHERE order_id=?", [sponsorOrder.Result.id]);
+  assert.equal(sponsorItem.product_role, "Sponsor");
+
+  await db.query("INSERT INTO account_roles(account_email,account_role) VALUES('one@example.invalid','Non-member')");
+  await db.query("UPDATE member_products SET price=0 WHERE id=101");
+  const mixedCookie = token(101, ["Administrator", "Member", "Non-member"]);
+  const mixedContext = (await request("/context", mixedCookie)).Result;
+  const add = (body) => request("/cart/items", mixedCookie, body, mixedContext.csrf);
+  assert.equal((await add({ productId: 101, memberId: 101, quantity: 1, version: 0 })).status, 200);
+  assert.equal((await add({ productKind: "non-member", productId: 101, quantity: 1, version: 1 })).status, 200);
+  const mixedQuote = (await request("/checkout/quote", mixedCookie, {}, mixedContext.csrf)).Result;
+  const input = { hash: mixedQuote.hash, key: "mixed-role-checkout", product_role: "Administrator" };
+  const mixedOrder = await request("/checkout", mixedCookie, input, mixedContext.csrf);
+  assert.equal(mixedOrder.Result.status, "completed");
+  assert.equal((await request("/checkout", otherCookie, input, otherContext.csrf)).Result.id, mixedOrder.Result.id);
+  const [lines] = await db.query(`SELECT o.account_id,i.product_id,i.product_role FROM event_order_items i
+    JOIN commerce_orders o ON o.id=i.order_id WHERE o.id=? ORDER BY i.product_role`, [mixedOrder.Result.id]);
+  assert.deepEqual(lines, [{ product_id: 101, account_id: 101, product_role: "Member" },
+    { product_id: 101, account_id: 101, product_role: "Non-member" }]);
 });

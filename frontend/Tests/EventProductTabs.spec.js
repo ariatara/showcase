@@ -211,8 +211,11 @@ for (const width of [390, 1440]) test(`Event Products has two accessible card ta
   expect(state.writes).toHaveLength(0);
   expect(await tabs.evaluate((element) => element.scrollWidth <= element.clientWidth)).toBe(true);
   const card = tabs.locator("..");
+  const activePanel = section.locator('[role="tabpanel"]:not([hidden])');
   expect(await card.evaluate((element) => parseFloat(getComputedStyle(element).borderRadius))).toBeGreaterThan(0);
   await expect(card).toHaveCSS("border-top-style", "solid");
+  await expect(activePanel).toHaveCSS("border-bottom-left-radius", "9px");
+  await expect(activePanel).toHaveCSS("border-bottom-right-radius", "9px");
   await card.screenshot({ path: test.info().outputPath(`event-product-tabs-${width}.png`) });
 });
 
