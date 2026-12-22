@@ -1,4 +1,4 @@
--- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 028.
+-- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 031.
 -- For existing databases, apply only missing migrations in order instead of rerunning this script.
 -- Do not apply included migrations after installing this consolidated schema.
 -- Monetary values use order currency units (currently USD); percentage rates use whole basis points.
@@ -163,6 +163,80 @@ CREATE TABLE IF NOT EXISTS showcase.pages (
 	CONSTRAINT unq_pages_page_title UNIQUE ( page_title ) ,
 	CONSTRAINT unq_pages_url UNIQUE ( url ) 
  ) engine=InnoDB;
+
+/*
+showcase Main Menu
+*/
+
+CREATE TABLE IF NOT EXISTS showcase.main_menu_state (
+	id                   TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+	version              INT UNSIGNED NOT NULL DEFAULT 1,
+	defaults_seeded      BOOLEAN NOT NULL DEFAULT FALSE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS showcase.main_menu_items (
+	id                   INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+	title                VARCHAR(128) NOT NULL,
+	display_order        SMALLINT UNSIGNED NOT NULL,
+	page_id              INT NULL,
+	page_title_snapshot  VARCHAR(64) NULL,
+	CONSTRAINT unq_main_menu_items_order UNIQUE (display_order),
+	INDEX idx_main_menu_items_page (page_id),
+	CONSTRAINT fk_main_menu_items_page FOREIGN KEY (page_id)
+		REFERENCES showcase.pages (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE IF NOT EXISTS showcase.main_menu_children (
+	id                   INT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+	parent_id            INT UNSIGNED NOT NULL,
+	label                VARCHAR(128) NOT NULL,
+	page_id              INT NULL,
+	page_title_snapshot  VARCHAR(64) NULL,
+	display_order        SMALLINT UNSIGNED NOT NULL,
+	CONSTRAINT unq_main_menu_children_order UNIQUE (parent_id, display_order),
+	INDEX idx_main_menu_children_page (page_id),
+	CONSTRAINT fk_main_menu_children_parent FOREIGN KEY (parent_id)
+		REFERENCES showcase.main_menu_items (id) ON DELETE CASCADE,
+	CONSTRAINT fk_main_menu_children_page FOREIGN KEY (page_id)
+		REFERENCES showcase.pages (id) ON DELETE SET NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+INSERT IGNORE INTO showcase.main_menu_state (id, version, defaults_seeded)
+VALUES (1, 1, TRUE);
+
+INSERT IGNORE INTO showcase.main_menu_items (id, title, display_order) VALUES
+	(1, 'Charter', 0),
+	(2, 'Membership', 1),
+	(3, 'Events', 2),
+	(4, 'Youth of Uttoron (YOU)', 3),
+	(5, 'Resources', 4),
+	(6, 'Fund Raising', 5),
+	(7, 'About Us', 6);
+
+INSERT IGNORE INTO showcase.main_menu_children (id, parent_id, label, page_id, display_order) VALUES
+	(1, 2, 'Membership Benefits', NULL, 0),
+	(2, 2, 'Become A Member', NULL, 1),
+	(3, 2, 'Membership Agreement', NULL, 2),
+	(4, 2, 'Membership FAQ', NULL, 3),
+	(5, 3, 'Event Calendar', NULL, 0),
+	(6, 3, 'Summer Picnic', NULL, 1),
+	(7, 3, 'Event FAQ', NULL, 2),
+	(8, 4, 'Event Calendar', NULL, 0),
+	(9, 4, 'Bangla School', NULL, 1),
+	(10, 4, 'Submit Program Ideas', NULL, 2),
+	(11, 4, 'YOU FAQ', NULL, 3),
+	(12, 5, 'New To Seattle', NULL, 0),
+	(13, 5, 'Publications', NULL, 1),
+	(14, 5, 'Cultural Program Policy', NULL, 2),
+	(15, 5, 'Communication FAQ', NULL, 3),
+	(16, 6, 'Sponsor Events', NULL, 0),
+	(17, 6, 'Donate to Uttoron', NULL, 1),
+	(18, 7, 'Contact Us', NULL, 0),
+	(19, 7, 'Organization', NULL, 1),
+	(20, 7, 'Constitution', NULL, 2),
+	(21, 7, 'By-Laws', NULL, 3),
+	(22, 7, 'Amendments', NULL, 4),
+	(23, 7, 'Past Executive Committees', NULL, 5);
 
 
 /*

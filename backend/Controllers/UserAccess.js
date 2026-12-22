@@ -3,6 +3,7 @@ import BCrypt from "bcrypt";
 import { SECRETS } from "../Configurations/Secrets.js";
 import DatastoreConnection from "../Utilities/Datastore.js";
 import { createEventHandlers } from "./EventAccess.js";
+import { createPageUserAccess } from "./PageAccess.js";
 
 export const createAccountUserAccess = (request, response) => {
   const SQLQuery =
@@ -178,18 +179,4 @@ export const loginUserAccess = (request, response) => {
 
 export const { viewEventUserAccess } = createEventHandlers(DatastoreConnection);
 
-export const viewPageUserAccess = (request, response) => {
-  const url = request.params.page_url;
-
-  const SQLQuery = "SELECT * FROM pages WHERE url = ?";
-  DatastoreConnection.query(SQLQuery, [url], (error, result) => {
-    if (error)
-      return response.json({
-        Status: false,
-        Error: "Get page failed.",
-      });
-
-    console.log(result);
-    return response.json({ Status: true, Result: result });
-  });
-};
+export const viewPageUserAccess = createPageUserAccess(DatastoreConnection);

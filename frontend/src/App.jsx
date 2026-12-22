@@ -51,6 +51,7 @@ import ProductTypes from "./Components/AdminAccess/ProductTypes";
 import AddProductType from "./Components/AdminAccess/AddProductType";
 import EditProductType from "./Components/AdminAccess/EditProductType";
 import CommerceSettings from "./Components/AdminAccess/CommerceSettings";
+import EditMainMenu from "./Components/AdminAccess/EditMainMenu";
 import PopupProvider from "./Components/PopupProvider";
 import CommerceProvider from "./Components/CommerceProvider";
 import CartDrawer from "./Components/UserAccess/CartDrawer";
@@ -123,6 +124,7 @@ function App() {
           <Route path="editEvent/:event_url" element={<EditEvent />}></Route>
           <Route path="pages" element={<Pages />}></Route>
           <Route path="createPage" element={<CreatePage />}></Route>
+          <Route path="editMainMenu" element={<EditMainMenu />}></Route>
         </Route>
 
         <Route

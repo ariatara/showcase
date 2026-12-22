@@ -21,6 +21,9 @@ async function fixture(page, { admin = true, existingMemberRole = false, dashboa
   await page.route(/^https:\/\/(?:fonts\.(?:googleapis|gstatic)\.com|use\.fontawesome\.com)\//, (route) => route.abort());
   await page.route("http://localhost:3000/**", async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname), method = route.request().method();
+    if (path === "/user/mainMenu" && method === "GET") {
+      return route.fulfill({ json: { Status: true, Result: [] } });
+    }
     if (path === "/account/commerce/context") return route.fulfill({ json: { Status: true, Result: {
       accountId: 101, members: [], canPurchaseMemberProducts: false, csrf: "test-csrf", paymentsEnabled: false,
       cart: cart(), cartCount: state.lines.length,

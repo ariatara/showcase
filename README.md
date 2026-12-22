@@ -23,7 +23,7 @@ Steps for running the project locally on development box:
 
 5. Select the Run Script option (this may vary with the MySQL client you are using) which will create and pre-populate some of the tables.
 
-   The schema includes migrations 001-030. Do not run those migrations after a fresh installation. For an existing database, back up first, rehearse on a restored copy, and apply only missing migrations in order. Pause checkout and reconciliation for 011; stop application writers for 012-028 and deploy the updated backend before resuming them. Migration 012 converts stored cent amounts to decimal order-currency units. Migrations 013-014 consolidate event product IDs on order lines and preserve the recorded role as `product_role`, without guessing roles for historical purchases.
+   The schema includes migrations 001-032. Do not run those migrations after a fresh installation. For an existing database, back up first, rehearse on a restored copy, and apply only missing migrations in order. Pause checkout and reconciliation for 011; stop application writers for 012-028 and deploy the updated backend before resuming them. Migration 012 converts stored cent amounts to decimal order-currency units. Migrations 013-014 consolidate event product IDs on order lines and preserve the recorded role as `product_role`, without guessing roles for historical purchases.
 
    Migration 015 renames `snapshot` to `product_snapshot` on the legacy `commerce_order_items` table without rewriting its JSON. For a database installed from the 014 consolidated schema, run `ALTER TABLE showcase.order_items RENAME COLUMN snapshot TO product_snapshot;` instead.
 
@@ -54,6 +54,10 @@ Steps for running the project locally on development box:
    Migration 028 drops the remaining five triggers and the `order_source_carts` invoker view on either layout. It does not change table data or foreign keys. Checkout still records the buyer's cart-line revisions, and the member API protects linked fees. Direct SQL writes no longer enforce those rules.
 
    Migration 029 creates `order_event_qr_codes` using the order parent referenced by `event_order_items`. Migration 030 versions the QR payload and queues existing token-only codes for regeneration. The QR payload includes the order ID, buyer name and email, and event/product/date/quantity details; long payloads use DEFLATE in the `evtqr:v2z:` format. Deploy the schema first, then the backend and [recurring QR worker](#event-qr-worker), then View Orders.
+
+   Migration 031 adds persistent editable main-menu storage and seeds the current menu once. Apply it before deploying the editable main menu to an existing database; both the public menu and the administrator editor require these tables. Fresh installations already include the same schema and defaults.
+
+   Migration 032 adds optional links to published CMS pages on top-level menu items without modifying existing menu entries. Apply it before deploying the updated main menu.
 
    Member Product Target **None** means no membership-category restriction; it is stored as NULL, not as a category. Member access and account ownership are still required. Products missing name, type, price, inventory, or date remain drafts and are not shown in Event View.
 

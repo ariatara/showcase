@@ -158,6 +158,15 @@ const AdminDashboard = () => {
                   <span className="ms-2 d-none d-sm-inline">Page List</span>
                 </Link>
               </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/editMainMenu"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-list-nested ms-2" aria-hidden="true"></i>
+                  <span className="ms-2 d-none d-sm-inline">Main Menu</span>
+                </Link>
+              </li>
               <li className="w-100"><Link to="/adminDashboard/commerce" className="nav-link px-0 align-middle text-white">
                 <i className="bi-cart ms-2" aria-hidden="true"></i><span className="ms-2 d-none d-sm-inline">Commerce</span>
               </Link></li>

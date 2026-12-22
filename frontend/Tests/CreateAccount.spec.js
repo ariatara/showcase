@@ -5,7 +5,11 @@ async function registrationPage(page, respond) {
   await page.route(/^https:\/\/(?:fonts\.(?:googleapis|gstatic)\.com|use\.fontawesome\.com)\//,
     (route) => route.abort());
   await page.route("http://localhost:3000/**", async (route) => {
-    if (new URL(route.request().url()).pathname === "/user/createAccount") return respond(route);
+    const path = new URL(route.request().url()).pathname;
+    if (path === "/user/mainMenu" && route.request().method() === "GET") {
+      return route.fulfill({ json: { Status: true, Result: [] } });
+    }
+    if (path === "/user/createAccount") return respond(route);
     throw new Error(`Unexpected registration request: ${route.request().url()}`);
   });
   await page.goto("/createAccount");

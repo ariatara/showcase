@@ -10,8 +10,12 @@ import {
   resetAccountPassword,
   verifyPasswordCode,
 } from "../Controllers/AccountAccess.js";
+import { createDatastoreConnection } from "../Utilities/Datastore.js";
+import { createPublicMainMenuRouter } from "./MainMenuRoutes.js";
 
 const UserRouter = Express.Router();
+
+UserRouter.use("/mainMenu", createPublicMainMenuRouter(() => createDatastoreConnection().promise()));
 
 UserRouter.get("/events/:event_url", viewEventUserAccess);
 

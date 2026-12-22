@@ -2,7 +2,7 @@
 
 **Status:** Current application design, with deferred behavior explicitly identified.  
 **Audience:** Product owners, administrators, and developers.  
-**Schema baseline:** Migrations 001-028; the member status column is `members.membership_status`.
+**Schema baseline:** Migrations 001-032; the member status column is `members.membership_status`.
 
 ## 1. Purpose and scope
 
@@ -508,7 +508,7 @@ automatically by the API server. Provider polling/recovery must not be replaced 
 manually marking orders paid or blindly releasing old reservations.
 
 Fresh databases use `datastore\Schema\BackendSchema.mysql.sql`, which includes
-migrations through 028. Existing databases apply only missing migrations in order
+migrations through 032. Existing databases apply only missing migrations in order
 after a verified backup and restored-copy rehearsal. Migration 009 introduced
 `member_status`; migration 010 renamed it to `membership_status` without changing
 stored values. Database qualifiers must match the deployment (`showcase` here;

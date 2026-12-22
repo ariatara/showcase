@@ -75,6 +75,44 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
       const kind = ["portrait", "small", "lower"].find((key) => path.includes(key)) || "default";
       return route.fulfill({ contentType: "image/png", body: images[kind] });
     }
+    if (path === "/user/mainMenu") return route.fulfill({ json: { Status: true, Result: [
+      { title: "Charter", children: [] },
+      { title: "Membership", children: [
+        { label: "Membership Benefits", pageUrl: null },
+        { label: "Become A Member", pageUrl: null },
+        { label: "Membership Agreement", pageUrl: null },
+        { label: "Membership FAQ", pageUrl: null },
+      ] },
+      { title: "Events", children: [
+        { label: "Event Calendar", pageUrl: null },
+        { label: "Summer Picnic", pageUrl: null },
+        { label: "Event FAQ", pageUrl: null },
+      ] },
+      { title: "Youth of Uttoron (YOU)", children: [
+        { label: "Event Calendar", pageUrl: null },
+        { label: "Bangla School", pageUrl: null },
+        { label: "Submit Program Ideas", pageUrl: null },
+        { label: "YOU FAQ", pageUrl: null },
+      ] },
+      { title: "Resources", children: [
+        { label: "New To Seattle", pageUrl: null },
+        { label: "Publications", pageUrl: null },
+        { label: "Cultural Program Policy", pageUrl: null },
+        { label: "Communication FAQ", pageUrl: null },
+      ] },
+      { title: "Fund Raising", children: [
+        { label: "Sponsor Events", pageUrl: null },
+        { label: "Donate to Uttoron", pageUrl: null },
+      ] },
+      { title: "About Us", children: [
+        { label: "Contact Us", pageUrl: null },
+        { label: "Organization", pageUrl: null },
+        { label: "Constitution", pageUrl: null },
+        { label: "By-Laws", pageUrl: null },
+        { label: "Amendments", pageUrl: null },
+        { label: "Past Executive Committees", pageUrl: null },
+      ] },
+    ] } });
     if (path.startsWith("/auth/upload/")) {
       const field = path.split("/").at(-1);
       state.uploadAttempts.push(field);

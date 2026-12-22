@@ -39,6 +39,17 @@ Server.use(Morgan("tiny"));
 Server.use("/account/commerce", Express.json({ limit: "32kb" }), commerceRoutes.member);
 Server.use("/auth/commerce", Express.json({ limit: "32kb" }), commerceRoutes.admin);
 Server.use("/payments", Express.json({ limit: "256kb" }), commerceRoutes.payments);
+const mainMenuJsonParser = Express.json({ limit: "100kb" });
+Server.use(["/auth/mainMenu", "/user/mainMenu"], (request, response, next) => {
+  mainMenuJsonParser(request, response, (error) => {
+    if (!error) return next();
+    const oversized = error.status === 413;
+    return response.status(oversized ? 413 : 400).json({
+      Status: false,
+      Error: oversized ? "Main menu request exceeds the allowed size." : "Invalid JSON request body.",
+    });
+  });
+});
 Server.use(Express.json());
 
 Server.use("/user", commerceRoutes.publicProducts, UserRouter);

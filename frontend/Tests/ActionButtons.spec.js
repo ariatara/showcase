@@ -21,6 +21,9 @@ async function mockAdmin(page, results) {
   await page.route(/^https:\/\/(?:fonts\.(?:googleapis|gstatic)\.com|use\.fontawesome\.com)\//, (route) => route.abort());
   await page.route("http://localhost:3000/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/user/mainMenu" && route.request().method() === "GET") {
+      return route.fulfill({ json: { Status: true, Result: [] } });
+    }
     if (route.request().method() !== "GET" || !Object.hasOwn(results, path)) {
       throw new Error(`Unexpected action button request: ${route.request().method()} ${path}`);
     }
