@@ -24,13 +24,14 @@ function pageTarget({ pageId = null, unavailablePageTitle }) {
   return { pageId, ...(unavailablePageTitle ? { unavailablePageTitle } : {}) };
 }
 
-function PageLinkSelect({ entry, id, label, pages, disabled, onChange }) {
+function PageLinkSelect({ entry, id, label, hideLabel = false, pages, disabled, onChange }) {
   const unavailable = entry.pageId == null ? entry.unavailablePageTitle
     : !pages.some((page) => page.id === entry.pageId);
   return (
     <>
-      <label className="form-label" htmlFor={id}>{label}</label>
+      {!hideLabel && <label className="form-label" htmlFor={id}>{label}</label>}
       <select id={id} className="form-select"
+        aria-label={hideLabel ? label : undefined}
         value={entry.pageId ?? (unavailable ? "unavailable" : "")}
         disabled={disabled}
         onChange={(event) => {
@@ -55,6 +56,7 @@ PageLinkSelect.propTypes = {
   }).isRequired,
   id: PropTypes.string.isRequired,
   label: PropTypes.string.isRequired,
+  hideLabel: PropTypes.bool,
   pages: PropTypes.arrayOf(PropTypes.shape({
     id: PropTypes.number.isRequired,
     page_title: PropTypes.string.isRequired,
@@ -208,47 +210,50 @@ export default function EditMainMenu() {
             {menu.items.map((item, itemIndex) => (
               <div className="col-12 col-xl-6" key={item.clientKey}>
                 <section className="card h-100 bg-dark border-secondary text-white p-3" data-testid="main-menu-card">
-                  <div className="row g-2 align-items-end" data-testid="menu-item-controls">
-                    <div className="col">
-                      <label className="form-label" htmlFor={`${item.clientKey}-title`}>Main menu</label>
-                      <input
-                        id={`${item.clientKey}-title`}
-                        className="form-control"
-                        value={item.title}
-                        disabled={saving}
-                        onChange={(event) => updateItem(itemIndex, { title: event.target.value })}
-                        maxLength={LABEL_LENGTH}
-                        required
-                      />
-                    </div>
-                    <div className="col">
-                      <PageLinkSelect entry={item} id={`${item.clientKey}-page`} label="Link"
-                        pages={pages} disabled={saving} onChange={(changes) => updateItem(itemIndex, changes)} />
-                    </div>
-                    <div className="col-auto d-flex gap-2">
-                      <button type="button" className="btn btn-outline-light" aria-label="Move up"
-                        disabled={itemIndex === 0 || saving}
-                        onClick={() => updateItems((items) => move(items, itemIndex, -1))}>↑</button>
-                      <button type="button" className="btn btn-outline-light" aria-label="Move down"
-                        disabled={itemIndex === menu.items.length - 1 || saving}
-                        onClick={() => updateItems((items) => move(items, itemIndex, 1))}>↓</button>
-                      <button type="button" className="btn btn-outline-danger" aria-label="Delete menu item"
-                        disabled={saving} onClick={() => removeItem(item)}>
-                        <i className="bi bi-x-lg" aria-hidden="true" />
-                      </button>
+                  <div className="px-2 border-start border-end border-dark" data-testid="menu-item-controls">
+                    <div className="row g-2 align-items-end">
+                      <div className="col">
+                        <label className="form-label" htmlFor={`${item.clientKey}-title`}>Main menu</label>
+                        <input
+                          id={`${item.clientKey}-title`}
+                          className="form-control"
+                          value={item.title}
+                          disabled={saving}
+                          onChange={(event) => updateItem(itemIndex, { title: event.target.value })}
+                          maxLength={LABEL_LENGTH}
+                          required
+                        />
+                      </div>
+                      <div className="col">
+                        <PageLinkSelect entry={item} id={`${item.clientKey}-page`} label="Link"
+                          pages={pages} disabled={saving} onChange={(changes) => updateItem(itemIndex, changes)} />
+                      </div>
+                      <div className="col-auto d-flex gap-1">
+                        <button type="button" className="btn btn-sm btn-outline-light" aria-label="Move up"
+                          disabled={itemIndex === 0 || saving}
+                          onClick={() => updateItems((items) => move(items, itemIndex, -1))}>↑</button>
+                        <button type="button" className="btn btn-sm btn-outline-light" aria-label="Move down"
+                          disabled={itemIndex === menu.items.length - 1 || saving}
+                          onClick={() => updateItems((items) => move(items, itemIndex, 1))}>↓</button>
+                        <button type="button" className="btn btn-sm btn-outline-danger" aria-label="Delete menu item"
+                          disabled={saving} onClick={() => removeItem(item)}>
+                          <i className="bi bi-x-lg" aria-hidden="true" />
+                        </button>
+                      </div>
                     </div>
                   </div>
 
-                  <div className={`d-flex flex-column gap-2${item.children.length ? " mt-2" : ""}`}>
-                    {item.children.map((child, childIndex) => (
-                        <div className="border border-secondary rounded p-2" data-testid="submenu-row" key={child.clientKey}>
-                          <div className="row g-2 align-items-end">
+                  {item.children.length > 0 && (
+                    <div className="d-flex flex-column gap-2 border border-secondary rounded p-2 mt-2" data-testid="submenu-box">
+                      {item.children.map((child, childIndex) => (
+                          <div className="row gx-2 align-items-end" data-testid="submenu-row" key={child.clientKey}>
                             <div className="col">
-                              <label className="form-label" htmlFor={`${child.clientKey}-label`}>Submenu</label>
+                              {childIndex === 0 &&
+                                <label className="form-label" htmlFor={`${child.clientKey}-label`}>Submenu</label>}
                               <input
                                 id={`${child.clientKey}-label`}
                                 className="form-control"
-                                aria-label="Submenu"
+                                aria-label={childIndex > 0 ? "Submenu" : undefined}
                                 value={child.label}
                                 disabled={saving}
                                 onChange={(event) => updateChild(itemIndex, child.clientKey, { label: event.target.value })}
@@ -258,7 +263,7 @@ export default function EditMainMenu() {
                             </div>
                             <div className="col">
                               <PageLinkSelect entry={child} id={`${child.clientKey}-page`} label="Link"
-                                pages={pages} disabled={saving}
+                                hideLabel={childIndex > 0} pages={pages} disabled={saving}
                                 onChange={(changes) => updateChild(itemIndex, child.clientKey, changes)} />
                             </div>
                             <div className="col-auto d-flex gap-1">
@@ -277,11 +282,11 @@ export default function EditMainMenu() {
                               </button>
                             </div>
                           </div>
-                        </div>
-                    ))}
-                  </div>
+                      ))}
+                    </div>
+                  )}
                   <button type="button" className="btn btn-outline-info align-self-start mt-3"
-                    disabled={saving || atEntryLimit} onClick={() => addChild(itemIndex)}>Add submenu item</button>
+                    disabled={saving || atEntryLimit} onClick={() => addChild(itemIndex)}>Add Submenu</button>
                 </section>
               </div>
             ))}

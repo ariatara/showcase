@@ -96,14 +96,27 @@ test("admin editor preserves the plus card and saves ordered menu entries linked
   await expect(cards).toHaveCount(3);
   const titleField = cards.nth(1).getByLabel("Main menu", { exact: true });
   await titleField.fill("Membership and More");
-  const benefits = cards.nth(1).getByTestId("submenu-row").nth(0);
+  const submenuBox = cards.nth(1).getByTestId("submenu-box");
+  await expect(submenuBox).toHaveCSS("border-top-style", "solid");
+  const submenuRows = submenuBox.getByTestId("submenu-row");
+  await expect(submenuRows).toHaveCount(2);
+  const benefits = submenuRows.first();
+  await expect(benefits).toHaveCSS("border-top-width", "0px");
+  for (const caption of ["Submenu", "Link"]) {
+    await expect(submenuBox.getByText(caption, { exact: true })).toHaveCount(1);
+    await expect(benefits.getByText(caption, { exact: true })).toBeVisible();
+  }
+  await expect(submenuRows.nth(1).getByLabel("Link", { exact: true })).toBeVisible();
   const [titleBounds, submenuBounds] = await Promise.all([titleField.boundingBox(), benefits.boundingBox()]);
   expect(submenuBounds.y).toBeGreaterThan(titleBounds.y + titleBounds.height);
-  const [labelBounds, pageBounds, removeBounds] = await Promise.all([
+  const [labelBounds, pageBounds, removeBounds, mainLinkBounds] = await Promise.all([
     benefits.getByRole("textbox", { name: "Submenu", exact: true }).boundingBox(),
     benefits.getByLabel("Link").boundingBox(),
     benefits.getByRole("button", { name: "Remove submenu item", exact: true }).boundingBox(),
+    cards.nth(1).getByTestId("menu-item-controls").getByLabel("Link", { exact: true }).boundingBox(),
   ]);
+  expect(Math.abs(titleBounds.x - labelBounds.x)).toBeLessThan(2);
+  expect(Math.abs(mainLinkBounds.x - pageBounds.x)).toBeLessThan(2);
   expect(Math.abs(labelBounds.y - pageBounds.y)).toBeLessThan(2);
   expect(Math.abs(labelBounds.y + labelBounds.height - removeBounds.y - removeBounds.height)).toBeLessThan(2);
   await benefits.getByRole("textbox", { name: "Submenu", exact: true }).fill("Membership Benefits");
@@ -117,7 +130,7 @@ test("admin editor preserves the plus card and saves ordered menu entries linked
   await page.getByRole("button", { name: "Add main menu item", exact: true }).click();
   const newCard = cards.nth(3);
   await newCard.getByLabel("Main menu", { exact: true }).fill("Resources");
-  await newCard.getByRole("button", { name: "Add submenu item", exact: true }).click();
+  await newCard.getByRole("button", { name: "Add Submenu", exact: true }).click();
   const newSubmenu = newCard.getByTestId("submenu-row").first();
   await newSubmenu.getByRole("textbox", { name: "Submenu", exact: true }).fill("Publications");
   await newSubmenu.getByLabel("Link").selectOption("21");
