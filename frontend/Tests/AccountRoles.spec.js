@@ -11,6 +11,9 @@ async function accountRolesPage(page, { roles = [], failDetails = false } = {}) 
     (route) => route.abort());
   await page.route("http://localhost:3000/**", async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname);
+    if (path === "/user/google/config" && route.request().method() === "GET") {
+      return route.fulfill({ json: { enabled: false } });
+    }
     if (path === "/user/mainMenu" && route.request().method() === "GET") {
       return route.fulfill({ json: { Status: true, Result: [] } });
     }

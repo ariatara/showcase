@@ -16,8 +16,10 @@ import {
   deleteMemberAccountAccess,
 } from "../Controllers/AccountAccess.js";
 
-export function createAccountRouter(store, config) {
+export function createAccountRouter(store, config, google) {
 const AccountRouter = Express.Router();
+if (google) AccountRouter.use("/google", google);
+AccountRouter.use(Express.json());
 
 AccountRouter.get(
   "/ageGroups",

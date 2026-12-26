@@ -1,6 +1,5 @@
-import JWToken from "jsonwebtoken";
+import { passwordLogin } from "./PasswordAccess.js";
 import BCrypt from "bcrypt";
-import { SECRETS } from "../Configurations/Secrets.js";
 import DatastoreConnection from "../Utilities/Datastore.js";
 import { createEventHandlers } from "./EventAccess.js";
 import { createPageUserAccess } from "./PageAccess.js";
@@ -61,121 +60,7 @@ export const createAccountUserAccess = (request, response) => {
   });
 };
 
-export const loginUserAccess = (request, response) => {
-  const SQLAccountRolesQuery =
-    "SELECT * FROM account_roles WHERE account_email = ?";
-
-  DatastoreConnection.query(
-    SQLAccountRolesQuery,
-    [request.body.account_email],
-    (error, result) => {
-      if (error) {
-        console.log("Account role fetch failed: " + error);
-
-        return response.status(401).json({
-          login_status: false,
-          Error: "Login failed.",
-        });
-      }
-
-      if (result.length === 0) {
-        console.log("Roles not assigned.");
-
-        return response.status(401).json({
-          login_status: false,
-          Error: "Login failed.",
-        });
-      }
-
-      const accountRoles = result.map((accountRole) => accountRole.account_role);
-      const SQLAccountQuery = "SELECT * FROM accounts WHERE account_email = ?";
-
-      DatastoreConnection.query(
-        SQLAccountQuery,
-        [request.body.account_email],
-        (accountError, accountResult) => {
-          if (accountError) {
-            console.log("Account fetch failed: " + accountError);
-
-            return response.status(401).json({
-              login_status: false,
-              Error: "Login failed.",
-            });
-          }
-
-          if (accountResult.length === 0) {
-            console.log("Account not found.");
-
-            return response.status(401).json({
-              login_status: false,
-              Error: "Login failed.",
-            });
-          }
-
-          const account = accountResult[0];
-
-          BCrypt.compare(
-            request.body.account_password,
-            account.account_password,
-            (bcryptError, passwordMatches) => {
-              if (bcryptError) {
-                console.log("Password comparison failed: " + bcryptError);
-
-                return response.status(403).json({
-                  login_status: false,
-                  Error: "Login failed.",
-                });
-              }
-
-              if (!passwordMatches) {
-                return response.status(403).json({
-                  login_status: false,
-                  Error: "Login failed.",
-                });
-              }
-
-              JWToken.sign(
-                {
-                  id: account.id,
-                  first_name: account.first_name,
-                  last_name: account.last_name,
-                  account_email: account.account_email,
-                  account_roles: accountRoles,
-                },
-                SECRETS.SITEKEY,
-                { expiresIn: "1h" },
-                (tokenError, loginToken) => {
-                  if (tokenError) {
-                    console.log("Token creation failed: " + tokenError);
-
-                    return response.status(500).json({
-                      login_status: false,
-                      Error: "Login failed.",
-                    });
-                  }
-
-                  const decodedToken = JWToken.decode(loginToken);
-
-                  response.cookie("loginToken", loginToken);
-
-                  return response.json({
-                    login_status: true,
-                    id: account.id,
-                    first_name: account.first_name,
-                    last_name: account.last_name,
-                    account_email: account.account_email,
-                    account_roles: accountRoles,
-                    login_expiry: decodedToken.exp,
-                  });
-                }
-              );
-            }
-          );
-        }
-      );
-    }
-  );
-};
+export const loginUserAccess = passwordLogin(DatastoreConnection);
 
 export const { viewEventUserAccess } = createEventHandlers(DatastoreConnection);
 

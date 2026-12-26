@@ -1,4 +1,4 @@
--- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 031.
+-- MySQL 8.0.16+ fresh-install schema, including migrations 001 through 033.
 -- For existing databases, apply only missing migrations in order instead of rerunning this script.
 -- Do not apply included migrations after installing this consolidated schema.
 -- Monetary values use order currency units (currently USD); percentage rates use whole basis points.
@@ -12,9 +12,25 @@ showcase Accounts
 	first_name           VARCHAR(128)    NOT NULL   ,
 	last_name            VARCHAR(128)    NOT NULL   ,
 	account_email        VARCHAR(128)    NOT NULL   ,
-	account_password     VARCHAR(256)    NOT NULL   ,
+	account_password     VARCHAR(256)    NULL,
 	CONSTRAINT unq_accounts UNIQUE ( account_email ) 
  ) ENGINE=InnoDB AUTO_INCREMENT=2 DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
+
+CREATE TABLE showcase.google_identities (
+  account_id INT NOT NULL PRIMARY KEY,
+  subject VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NOT NULL UNIQUE,
+  CONSTRAINT fk_google_account FOREIGN KEY (account_id) REFERENCES showcase.accounts(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+CREATE TABLE showcase.google_challenges (
+  nonce CHAR(43) CHARACTER SET ascii COLLATE ascii_bin NOT NULL PRIMARY KEY,
+  binding BINARY(32) NOT NULL,
+  purpose ENUM('signin','link','signup') NOT NULL,
+  subject VARCHAR(255) CHARACTER SET ascii COLLATE ascii_bin NULL,
+  email VARCHAR(128) NULL,
+  expires_at DATETIME NOT NULL,
+  INDEX idx_google_expiry (expires_at)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_0900_ai_ci;
 
 /*
 showcase Account Role Types

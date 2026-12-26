@@ -2,21 +2,25 @@ import { useEffect, useState } from "react";
 import { useParams, useMatch, Link, Outlet } from "react-router-dom";
 import Axios from "axios";
 import styles from "../../../css/AccountDashboard.module.css";
+import { useGoogleEnabled } from "../../Utilities/GoogleLogin";
+import { ServerLocation } from "../../Utilities/Locations";
 
 const AccountDashboard = () => {
   Axios.defaults.withCredentials = true;
 
   const { account_email } = useParams();
+  const googleEnabled = useGoogleEnabled();
   const [account, setAccount] = useState(null);
   const dashboard = useMatch("/accountDashboard/:account_email");
+  const settings = useMatch("/accountDashboard/:account_email/settings");
   const registering = useMatch("/accountDashboard/:account_email/registerMember");
   const orders = useMatch("/accountDashboard/:account_email/viewOrders");
   const shoppingArea = useMatch("/accountDashboard/:account_email/shoppingArea");
   const checkout = useMatch("/accountDashboard/:account_email/shoppingCheckout");
-  const fitViewport = Boolean(dashboard || registering || orders || shoppingArea || checkout);
+  const fitViewport = Boolean(dashboard || settings || registering || orders || shoppingArea || checkout);
 
   useEffect(() => {
-    Axios.get("http://localhost:3000/account/accountDetails/" + account_email)
+    Axios.get(ServerLocation("/account/accountDetails/" + encodeURIComponent(account_email)))
       .then((result) => setAccount(result.data.Result[0]))
       .catch((error) => console.log(error));
   }, [account_email]);
@@ -70,10 +74,17 @@ const AccountDashboard = () => {
                   <span className="ms-2 d-none d-sm-inline">View Orders</span>
                 </Link>
               </li>
+              {googleEnabled && <li className="w-100">
+                <Link to={`/accountDashboard/${encodeURIComponent(account_email)}/settings`}
+                  aria-label="Account Settings" className="nav-link px-0 align-middle text-white">
+                  <i className="fs-4 bi-gear ms-2" aria-hidden="true" />
+                  <span className="ms-2 d-none d-sm-inline">Account Settings</span>
+                </Link>
+              </li>}
             </ul>
           </div>
         </div>
-        <div className={`col p-0 m-0${dashboard || registering || orders || shoppingArea || checkout ? ` ${styles.content}` : ""}`}>
+        <div className={`col p-0 m-0${fitViewport ? ` ${styles.content}` : ""}`}>
           {account && (
             <div className={`${styles.accountHeader} p-2 d-flex justify-content-center shadow`}>
               <h3 className={styles.accountHolder}>

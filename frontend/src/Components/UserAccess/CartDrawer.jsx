@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
-import Popup from "../Popup";
+import Popup, { PopupCloseButton } from "../Popup";
 import { useCommerceContext } from "../../Utilities/CommerceApi";
 import CartContents from "./CartContents";
 import styles from "../../../css/ShoppingCart.module.css";
@@ -32,9 +32,7 @@ export default function CartDrawer() {
   return <Popup ref={dialogRef} title="Shopping cart" role="dialog" aria-modal="true" tabIndex={-1}
     className={styles.drawer} actions={null}
     onCancel={(event) => { event.preventDefault(); closeDrawer(); }}
-    headerActions={<button type="button" className={`${styles.close} btn btn-danger`} aria-label="Close cart" title="Close cart" autoFocus onClick={closeDrawer}>
-      <i className="bi bi-x-circle" aria-hidden="true" />
-    </button>}>
+    headerActions={<PopupCloseButton label="Close cart" autoFocus onClick={closeDrawer} />}>
     {drawerOpen && <CartContents key={accountId} drawer onNavigate={closeDrawer} />}
   </Popup>;
 }

@@ -24,6 +24,7 @@ import AddAccountRole from "./Components/AdminAccess/AddAccountRole";
 
 import AccountDashboard from "./Components/AccountAccess/AccountDashboard";
 import AccountHome from "./Components/AccountAccess/AccountHome";
+import AccountSettings from "./Components/AccountAccess/AccountSettings";
 import ViewOrders from "./Components/AccountAccess/ViewOrders";
 import RegisterMember from "./Components/AccountAccess/RegisterMember";
 import EditMember from "./Components/AccountAccess/EditMember";
@@ -136,6 +137,7 @@ function App() {
           }
         >
           <Route path="" element={<AccountHome />}></Route>
+          <Route path="settings" element={<AccountSettings />} />
           <Route path="viewOrders" element={<ViewOrders />} />
           <Route path="shoppingArea" element={<ShoppingArea />} />
           <Route path="shoppingCheckout" element={<ShoppingCheckout />} />

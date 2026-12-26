@@ -21,6 +21,9 @@ async function fixture(page, { admin = true, existingMemberRole = false, dashboa
   await page.route(/^https:\/\/(?:fonts\.(?:googleapis|gstatic)\.com|use\.fontawesome\.com)\//, (route) => route.abort());
   await page.route("http://localhost:3000/**", async (route) => {
     const path = decodeURIComponent(new URL(route.request().url()).pathname), method = route.request().method();
+    if (path === "/user/google/config" && route.request().method() === "GET") {
+      return route.fulfill({ json: { enabled: false } });
+    }
     if (path === "/user/mainMenu" && method === "GET") {
       return route.fulfill({ json: { Status: true, Result: [] } });
     }

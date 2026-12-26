@@ -1,11 +1,16 @@
 import { test, expect } from "@playwright/test";
 import { expectActionIcon } from "./ActionIconAssertions.js";
 
+const agreement = page => page.getByRole("checkbox", { name: "I have read the Uttoron Account Agreement", exact: true });
+
 async function registrationPage(page, respond) {
   await page.route(/^https:\/\/(?:fonts\.(?:googleapis|gstatic)\.com|use\.fontawesome\.com)\//,
     (route) => route.abort());
   await page.route("http://localhost:3000/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/user/google/config" && route.request().method() === "GET") {
+      return route.fulfill({ json: { enabled: false } });
+    }
     if (path === "/user/mainMenu" && route.request().method() === "GET") {
       return route.fulfill({ json: { Status: true, Result: [] } });
     }
@@ -43,6 +48,8 @@ for (const width of [390, 1440]) for (const [path, title] of [["/createAccount",
     const panel = heading.locator("..");
     await expect(panel).toHaveCSS("cursor", "grab");
     const initial = await panel.boundingBox();
+    const titleBox = await heading.locator("span").boundingBox();
+    expect(titleBox.x + titleBox.width / 2).toBeCloseTo(initial.x + initial.width / 2, 1);
     const viewportWidth = await page.evaluate(() => document.documentElement.clientWidth);
     const moved = await movePanel(page, panel, initial.x + 136, initial.y + 76);
     expect(moved.x).toBeCloseTo(Math.min(initial.x + 120, viewportWidth - initial.width), 0);
@@ -76,6 +83,7 @@ for (const width of [390, 1440]) for (const [path, title] of [["/createAccount",
     await expect(field).toHaveValue(fieldValue);
     if (path === "/createAccount") {
       await page.getByLabel("Re-enter Password", { exact: true }).fill("Example#42");
+      await agreement(page).check();
       await page.getByRole("button", { name: "Create Account", exact: true }).click();
       await expect(page.getByRole("status")).toContainText("Account created successfully.");
       expect(requests).toHaveLength(1);
@@ -90,6 +98,48 @@ for (const width of [390, 1440]) for (const [path, title] of [["/createAccount",
   });
 }
 
+test("Cancel returns to login without validating or submitting registration", async ({ page }) => {
+  let submitted = false;
+  await registrationPage(page, route => {
+    submitted = true;
+    return route.abort();
+  });
+  const cancel = page.getByRole("button", { name: "Cancel", exact: true });
+  await expect(cancel).toHaveText("");
+  await expect(cancel).toHaveAttribute("title", "Cancel");
+  await expect(cancel.locator(".bi-x-circle")).toBeVisible();
+  await expect(cancel).toHaveCSS("border-radius", "50%");
+  await expect(cancel).toHaveCSS("background-color", "rgba(255, 0, 0, 0.35)");
+  await expect(cancel).toHaveCSS("color", "rgb(255, 255, 255)");
+  await cancel.hover();
+  await expect(cancel).toHaveCSS("background-color", "rgba(255, 0, 0, 0.55)");
+  await cancel.click();
+  await expect(page).toHaveURL(/\/login$/);
+  expect(submitted).toBe(false);
+});
+
+test("registration requires the account agreement even with matching passwords", async ({ page }) => {
+  const requests = [];
+  await registrationPage(page, route => {
+    requests.push(route.request().url());
+    return route.abort();
+  });
+  const confirmation = page.getByLabel("Re-enter Password", { exact: true });
+  await confirmation.fill("Example#42");
+  const submit = page.getByRole("button", { name: "Create Account", exact: true });
+  await expect(submit).toBeDisabled();
+  const checkbox = agreement(page);
+  await expect(checkbox).not.toBeChecked();
+  const bounds = await checkbox.boundingBox();
+  expect(bounds.y + bounds.height).toBeLessThan((await submit.boundingBox()).y);
+  await checkbox.check();
+  await expect(submit).toBeEnabled();
+  await checkbox.uncheck();
+  await expect(submit).toBeDisabled();
+  await confirmation.press("Enter");
+  expect(requests).toHaveLength(0);
+});
+
 test("registration requires matching passwords and shows success only after creation", async ({ page }) => {
   const requests = [];
   let finish;
@@ -101,6 +151,7 @@ test("registration requires matching passwords and shows success only after crea
   });
   const confirmation = page.getByLabel("Re-enter Password", { exact: true });
   await expect(confirmation).toHaveAttribute("type", "password");
+  await agreement(page).check();
   await page.getByRole("button", { name: "Create Account", exact: true }).click();
   expect(await confirmation.evaluate((input) => input.validity.valueMissing)).toBe(true);
   expect(requests).toHaveLength(0);
@@ -125,6 +176,8 @@ test("registration requires matching passwords and shows success only after crea
   await confirmation.fill("Example#42");
   await page.getByRole("button", { name: "Create Account", exact: true }).click();
   await expect(page.getByRole("button", { name: "Creating account...", exact: true })).toBeDisabled();
+  await expect(agreement(page)).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Cancel", exact: true })).toBeDisabled();
   await expect(page.getByRole("status")).toHaveCount(0);
   finish();
   await expect(page.getByRole("status")).toContainText("Account created successfully.");
@@ -144,6 +197,7 @@ for (const failure of ["rejection", "network"]) test(`registration displays ${fa
     return route.fulfill({ json: { Status: false, Error: "Create account failed." } });
   });
   await page.getByLabel("Re-enter Password", { exact: true }).fill("Example#42");
+  await agreement(page).check();
   await page.getByRole("button", { name: "Create Account", exact: true }).click();
   await expect(page.getByRole("alert")).toHaveText(failure === "network" ? "Unable to create account. Please try again." : "Create account failed.");
   await expect(page.getByRole("status")).toHaveCount(0);
@@ -195,6 +249,17 @@ for (const width of [390, 1440]) test(`registration keeps login styling over the
   const firstNameBounds = await page.getByText("First Name", { exact: true }).boundingBox();
   expect(firstNameBounds.y - headingBounds.y - headingBounds.height).toBeGreaterThanOrEqual(24);
   const bounds = await card.boundingBox();
+  const cancelButton = page.getByRole("button", { name: "Cancel", exact: true });
+  const cancel = await cancelButton.boundingBox();
+  expect(cancel).toMatchObject({ width: 44, height: 44 });
+  const icon = await cancelButton.locator(".bi-x-circle").boundingBox();
+  expect(icon.width).toBe(icon.height);
+  expect(icon.x + icon.width / 2).toBeCloseTo(cancel.x + cancel.width / 2);
+  expect(icon.y + icon.height / 2).toBeCloseTo(cancel.y + cancel.height / 2);
+  expect(cancel.y - bounds.y).toBeLessThanOrEqual(24);
+  expect(bounds.x + bounds.width - cancel.x - cancel.width).toBeLessThanOrEqual(24);
+  const title = await heading.locator("span").boundingBox();
+  expect(title.x + title.width).toBeLessThan(cancel.x);
   const navigation = await page.locator("#MainNavigation").boundingBox();
   expect(bounds.x).toBeGreaterThanOrEqual(0);
   expect(bounds.x + bounds.width).toBeLessThanOrEqual(width);

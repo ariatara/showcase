@@ -75,6 +75,9 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
       const kind = ["portrait", "small", "lower"].find((key) => path.includes(key)) || "default";
       return route.fulfill({ contentType: "image/png", body: images[kind] });
     }
+    if (path === "/user/google/config" && route.request().method() === "GET") {
+      return route.fulfill({ json: { enabled: false } });
+    }
     if (path === "/user/mainMenu") return route.fulfill({ json: { Status: true, Result: [
       { title: "Charter", children: [] },
       { title: "Membership", children: [

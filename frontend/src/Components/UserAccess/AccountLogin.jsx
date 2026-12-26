@@ -8,6 +8,10 @@ import { Eye, EyeSlash } from "phosphor-react";
 import { ROLES } from "../../Configurations/Roles";
 import loginStyle from "../../../css/Login.module.css";
 import Popup from "../Popup";
+import GoogleButton from "../GoogleButton";
+import GoogleSignup from "./GoogleSignup";
+import { useGoogleEnabled } from "../../Utilities/GoogleLogin";
+import { ServerLocation } from "../../Utilities/Locations";
 
 const AccountLogin = () => {
   const [accountDetails, setAccountDetails] = useState({
@@ -16,6 +20,8 @@ const AccountLogin = () => {
   });
 
   const [error, setError] = useState();
+  const googleEnabled = useGoogleEnabled();
+  const [signup, setSignup] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [hasAcceptedAgreement, setHasAcceptedAgreement] = useState(false);
   const { isDragging, dragProps } = useDraggablePanel();
@@ -24,39 +30,28 @@ const AccountLogin = () => {
   const returnTo = localReturn(new URLSearchParams(useLocation().search).get("returnTo"));
   Axios.defaults.withCredentials = true;
 
+  const finishLogin = (data) => {
+    if (!data.login_status) {
+      setError(data.Error || "Unable to sign in. Please try again.");
+      return;
+    }
+    const email = encodeURIComponent(data.account_email || accountDetails.account_email);
+    const roles = data.account_roles;
+    sessionStorage.setItem("loginSession", JSON.stringify({ roles, expiry: data.login_expiry }));
+    if (roles.includes(ROLES.ADMINISTRATOR)) NavigateTo(returnTo || "/adminDashboard");
+    else if (roles.includes(ROLES.MEMBER) || roles.includes(ROLES.NONMEMBER)) NavigateTo(returnTo || `/accountDashboard/${email}`);
+    else NavigateTo(returnTo || `/accountDashboard/${email}/viewOrders`);
+  };
+
   const handleLogin = (event) => {
     event.preventDefault();
     setError(undefined);
-    Axios.post("http://localhost:3000/user", accountDetails)
-      .then((result) => {
-        if (result.data.login_status) {
-          const email = encodeURIComponent(result.data.account_email || accountDetails.account_email);
-          sessionStorage.setItem(
-            "loginSession",
-            JSON.stringify({
-              roles: result.data.account_roles,
-              expiry: result.data.login_expiry,
-            })
-          );
-          if (result.data.account_roles.includes(ROLES.ADMINISTRATOR)) {
-            NavigateTo(returnTo || "/adminDashboard");
-          } else if (
-            result.data.account_roles.includes(ROLES.MEMBER) ||
-            result.data.account_roles.includes(ROLES.NONMEMBER)
-          ) {
-            NavigateTo(returnTo || `/accountDashboard/${email}`);
-          } else {
-            NavigateTo(returnTo || `/accountDashboard/${email}/viewOrders`);
-          }
-        } else {
-          setError(result.data.Error);
-        }
-      })
+    Axios.post(ServerLocation("/user"), accountDetails)
+      .then(({ data }) => finishLogin(data))
       .catch((error) => {
         if (error.response?.status === 401 || error.response?.status === 403) {
           loginNotificationRef.current?.showModal();
         } else {
-          console.log(error);
           setError("Unable to sign in. Please try again.");
         }
       });
@@ -73,7 +68,9 @@ const AccountLogin = () => {
         <div className={`${loginStyle.loginError} text-warning`}>
           {error && <span data-no-drag>{error}</span>}
         </div>
-        <h3>
+        {signup && <GoogleSignup profile={signup} onLogin={finishLogin} onCancel={() => setSignup(null)} />}
+        {!signup && <>
+        <h3 className="text-center">
           <span data-no-drag>Account Login</span>
         </h3>
         <form onSubmit={handleLogin}>
@@ -161,6 +158,16 @@ const AccountLogin = () => {
             </Link>
           </div>
         </form>
+        {googleEnabled && <GoogleButton onSuccess={(data) => {
+          if (data.intent) {
+            setAccountDetails({ account_email: "", account_password: "" });
+            setShowPassword(false);
+            setHasAcceptedAgreement(false);
+            setError(undefined);
+            setSignup(data);
+          } else finishLogin(data);
+        }} />}
+        </>}
       </div>
       <Popup ref={loginNotificationRef} title="Sign In" message="Wrong username or password" />
     </div>

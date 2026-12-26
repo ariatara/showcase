@@ -5,7 +5,9 @@ import DotEnv from "dotenv";
 import Morgan from "morgan";
 import AdminRouter from "./Routes/AdminRoutes.js";
 import { createAccountRouter } from "./Routes/AccountRoutes.js";
-import UserRouter from "./Routes/UserRoutes.js";
+import { createUserRouter } from "./Routes/UserRoutes.js";
+import { googleConfig } from "./Configurations/Google.js";
+import { googleRouters } from "./Routes/GoogleRoutes.js";
 import VerifyRole from "./Middlewares/RoleVerification.js";
 import { PublicDirectory } from "./Utilities/FileUpload.js";
 import { createDatastoreConnection } from "./Utilities/Datastore.js";
@@ -25,6 +27,7 @@ const userRouteVersion = process.env.USER_ROUTE_VERSION;
 const Server = Express();
 const commerce = commerceConfig(process.env, { simulatedPayments: process.argv.includes("--dev") });
 const store = new CommerceStore(() => createDatastoreConnection().promise());
+const google = googleRouters(store, googleConfig(process.env, commerce.origin));
 const commerceRoutes = commerceRouters(store, new OrderService(store, new PayPalClient(commerce)), commerce);
 
 Server.use(
@@ -50,11 +53,10 @@ Server.use(["/auth/mainMenu", "/user/mainMenu"], (request, response, next) => {
     });
   });
 });
-Server.use(Express.json());
 
-Server.use("/user", commerceRoutes.publicProducts, UserRouter);
-Server.use("/auth", AdminRouter);
-Server.use("/account", createAccountRouter(store, commerce));
+Server.use("/user", commerceRoutes.publicProducts, createUserRouter(google.public));
+Server.use("/auth", Express.json(), AdminRouter);
+Server.use("/account", createAccountRouter(store, commerce, google.account));
 Server.use(Express.static(PublicDirectory));
 
 Server.get("/verifyRole/:account_role", VerifyRole, (request, response) => {

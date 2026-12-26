@@ -13,22 +13,17 @@ import {
 import { createDatastoreConnection } from "../Utilities/Datastore.js";
 import { createPublicMainMenuRouter } from "./MainMenuRoutes.js";
 
-const UserRouter = Express.Router();
-
-UserRouter.use("/mainMenu", createPublicMainMenuRouter(() => createDatastoreConnection().promise()));
-
-UserRouter.get("/events/:event_url", viewEventUserAccess);
-
-UserRouter.get("/pages/:page_url", viewPageUserAccess);
-
-UserRouter.post("/createAccount", createAccountUserAccess);
-
-UserRouter.post("/requestPasswordReset", generatePasswordCode);
-
-UserRouter.post("/verifyPasswordCode", verifyPasswordCode);
-
-UserRouter.post("/resetPassword", resetAccountPassword);
-
-UserRouter.post("/", loginUserAccess);
-
-export default UserRouter;
+export function createUserRouter(google) {
+  const router = Express.Router();
+  router.use("/google", google);
+  router.use(Express.json());
+  router.use("/mainMenu", createPublicMainMenuRouter(() => createDatastoreConnection().promise()));
+  router.get("/events/:event_url", viewEventUserAccess);
+  router.get("/pages/:page_url", viewPageUserAccess);
+  router.post("/createAccount", createAccountUserAccess);
+  router.post("/requestPasswordReset", generatePasswordCode);
+  router.post("/verifyPasswordCode", verifyPasswordCode);
+  router.post("/resetPassword", resetAccountPassword);
+  router.post("/", loginUserAccess);
+  return router;
+}

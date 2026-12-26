@@ -23,7 +23,7 @@ Steps for running the project locally on development box:
 
 5. Select the Run Script option (this may vary with the MySQL client you are using) which will create and pre-populate some of the tables.
 
-   The schema includes migrations 001-032. Do not run those migrations after a fresh installation. For an existing database, back up first, rehearse on a restored copy, and apply only missing migrations in order. Pause checkout and reconciliation for 011; stop application writers for 012-028 and deploy the updated backend before resuming them. Migration 012 converts stored cent amounts to decimal order-currency units. Migrations 013-014 consolidate event product IDs on order lines and preserve the recorded role as `product_role`, without guessing roles for historical purchases.
+   The schema includes migrations 001-033. Do not run those migrations after a fresh installation. For an existing database, back up first, rehearse on a restored copy, and apply only missing migrations in order. Pause checkout and reconciliation for 011; stop application writers for 012-028 and deploy the updated backend before resuming them. Migration 012 converts stored cent amounts to decimal order-currency units. Migrations 013-014 consolidate event product IDs on order lines and preserve the recorded role as `product_role`, without guessing roles for historical purchases.
 
    Migration 015 renames `snapshot` to `product_snapshot` on the legacy `commerce_order_items` table without rewriting its JSON. For a database installed from the 014 consolidated schema, run `ALTER TABLE showcase.order_items RENAME COLUMN snapshot TO product_snapshot;` instead.
 
@@ -58,6 +58,8 @@ Steps for running the project locally on development box:
    Migration 031 adds persistent editable main-menu storage and seeds the current menu once. Apply it before deploying the editable main menu to an existing database; both the public menu and the administrator editor require these tables. Fresh installations already include the same schema and defaults.
 
    Migration 032 adds optional links to published CMS pages on top-level menu items without modifying existing menu entries. Apply it before deploying the updated main menu.
+
+   Migration 033 allows a NULL password for Google-only accounts and adds Google identities and short-lived challenges. Existing passwords and roles are preserved. Apply it before enabling [Sign in with Google](#sign-in-with-google).
 
    Member Product Target **None** means no membership-category restriction; it is stored as NULL, not as a category. Member access and account ownership are still required. Products missing name, type, price, inventory, or date remain drafts and are not shown in Event View.
 
@@ -113,6 +115,60 @@ Steps for running the project locally on development box:
 24. Many of the buttons are work to be done.
 
 25. Do not remove anything from .gitignore file if you need to edit it.
+
+## Sign in with Google
+
+Google sign-in is **off by default**. Deploy the schema first (on a database at 032, run
+`datastore/Migrations/033_google_login.mysql.sql` once), install the locked backend packages
+with `npm ci`, then deploy the server and frontend.
+
+1. In [Google Auth Platform](https://console.cloud.google.com/auth/overview), configure Branding
+   (name, support and contact emails, homepage, privacy policy and authorized domains) and
+   choose an External audience for a public site. Add test users while the app is in Testing.
+   Create a **Web application** OAuth client per environment. In **Authorized JavaScript origins**,
+   add the exact frontend origin, e.g. `http://localhost:5173` for local development and your
+   actual HTTPS site origin for production. Use no paths. This is a Google Identity Services
+   popup with a JavaScript callback, not a redirect or Gmail API integration. No client secret,
+   mailbox access, refresh tokens or One Tap setup is needed.
+2. Set the following in the backend environment (or local `backend/.env`) and restart the server:
+
+   ```dotenv
+   COMMERCE_APP_ORIGIN=http://localhost:5173
+   GOOGLE_CLIENT_ID=replace-with-your-web-client-id.apps.googleusercontent.com
+   GOOGLE_LOGIN_ENABLED=true
+   GOOGLE_SIGNUP_ENABLED=true
+   ```
+
+   Use the same hostname for frontend and API so the existing login cookie works. Do not
+   mix localhost and 127.0.0.1. The default API is `http://localhost:3000`. For staging or
+   production set `VITE_API_ORIGIN` at frontend build time to the HTTPS API origin on the
+   same host, and set `COMMERCE_APP_ORIGIN` to the exact HTTPS frontend origin (no trailing
+   slash). Keep the API origin and frontend origins consistent across all instances.
+   The API returns only the enable flag on `GET /user/google/config`; the button receives
+   the public client ID and a five-minute nonce from the challenge endpoint.
+3. If applicable, allow the [GIS script, frames, styles and connections in CSP](https://developers.google.com/identity/gsi/web/guides/get-google-api-clientid).
+   For popup compatibility without FedCM, use `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
+   Share MySQL across API instances. The Google POST limit is 30 requests per minute per IP
+   per process; configure appropriate client IP forwarding and a shared limit at the edge
+   when using proxies or multiple instances. Never log request bodies, tokens or cookies.
+4. In staging, use a real Google test account to check popup cancellation, new signup,
+   logout, returning login and checkout return. Gmail and verified Google Workspace users
+   can confirm their names and agreement to register as a **Non-member**, without a site
+   password. Existing password users must sign in and go to **Account Settings**, confirm
+   their password and choose the matching verified Google email. Verify their account,
+   orders, cart and roles stay unchanged. Administrators must use password login; do not
+   promote a Google-only account without a password sign-in method. Verify Google-only
+   accounts cannot use password reset. Finish Google branding and publishing requirements
+   before enabling production.
+
+To pause registration, set `GOOGLE_SIGNUP_ENABLED=false` and restart. Leave
+`GOOGLE_LOGIN_ENABLED=true` for linked users. Turning off login prevents Google-only users
+from signing in until it is restored. Do not drop the identity table during rollback.
+
+Automated checks: run `npm test` in each project, `npm run test:e2e -- GoogleLogin.spec.js`
+in the frontend, and `node --test Tests/GoogleLogin.integration.js` in the backend with
+`EVENT_TEST_MYSQL=1` and the `MYSQL_TEST_*` connection settings for a disposable test server.
+The browser and integration tests simulate Google; they do not replace the staging popup check.
 
 ## Event QR worker
 

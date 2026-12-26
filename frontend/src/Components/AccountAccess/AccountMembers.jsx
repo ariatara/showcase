@@ -7,6 +7,7 @@ import loginStyle from "../../../css/Login.module.css";
 import styles from "../../../css/AccountMembers.module.css";
 import { useCommerceContext } from "../../Utilities/CommerceApi";
 import { accountCommercePath } from "../../Utilities/CommerceNavigation";
+import { ServerLocation } from "../../Utilities/Locations";
 
 const AccountMembers = () => {
   const { account_email } = useParams();
@@ -34,7 +35,7 @@ const AccountMembers = () => {
     setMembers([]); setDeleting(null); setPendingDelete(null); setError(""); setLoading(true);
     setNotice(state?.memberUpdatedFor === account_email ? "Member updated successfully." : "");
     Axios.get(
-      "http://localhost:3000/account/" + encodeURIComponent(account_email) + "/accountMembers", { signal: controller.signal }
+      ServerLocation("/account/" + encodeURIComponent(account_email) + "/accountMembers"), { signal: controller.signal }
     )
       .then((result) => {
         if (!result.data.Status) throw new Error(result.data.Error || "Unable to load members. Please try again.");
