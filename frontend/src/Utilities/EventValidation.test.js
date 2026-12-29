@@ -36,6 +36,18 @@ test("eventFromRow reopens null draft fields without string operations on null",
   assert.equal(event.isPublished, false);
 });
 
+test("None does not make an otherwise complete member product invalid", () => {
+  const product = { productName: "Admission", productType: "Ticket", productPrice: 0,
+    productInventory: 5, eventDate: "2026-12-01" };
+  for (const productTarget of [undefined, null, "", "   "]) {
+    assert.equal(completeProducts([{ ...product, productTarget }]), true);
+  }
+  for (const productTarget of [false, 42, {}, []]) {
+    assert.equal(completeProducts([{ ...product, productTarget }]), false);
+  }
+  assert.equal(completeProducts([{ ...product, productName: "" }]), false);
+});
+
 test("completeProducts rejects the entire incomplete batch rather than deleting saved products", () => {
   const valid = { productName: "Ticket", productType: "Adult", productTarget: "Member",
     productPrice: 10, productInventory: 5, eventDate: "2026-04-01" };

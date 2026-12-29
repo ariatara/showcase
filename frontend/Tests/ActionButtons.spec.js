@@ -4,7 +4,7 @@ import { expectActionIcon } from "./ActionIconAssertions.js";
 const tables = [
   { path: "", endpoint: "adminRecords", row: { account_email: "admin@example.test" } },
   { path: "accounts", row: { first_name: "Test", last_name: "Account", account_email: "account@example.test" } },
-  { path: "members", row: { first_name: "Test", last_name: "Member", member_email: "member@example.test" } },
+  { path: "members", row: { first_name: "Test", last_name: "Member", member_email: "member@example.test", membership_status: "active" } },
   { path: "roleTypes", row: { role: "Member" } },
   { path: "ageGroups", row: { group: "18-45" } },
   { path: "membershipCategories", row: { category: "Adult" } },
@@ -21,6 +21,12 @@ async function mockAdmin(page, results) {
   await page.route(/^https:\/\/(?:fonts\.(?:googleapis|gstatic)\.com|use\.fontawesome\.com)\//, (route) => route.abort());
   await page.route("http://localhost:3000/**", async (route) => {
     const path = new URL(route.request().url()).pathname;
+    if (path === "/user/google/config" && route.request().method() === "GET") {
+      return route.fulfill({ json: { enabled: false } });
+    }
+    if (path === "/user/mainMenu" && route.request().method() === "GET") {
+      return route.fulfill({ json: { Status: true, Result: [] } });
+    }
     if (route.request().method() !== "GET" || !Object.hasOwn(results, path)) {
       throw new Error(`Unexpected action button request: ${route.request().method()} ${path}`);
     }
@@ -94,11 +100,157 @@ test("Create Event matches Create Page colors and preserves the event creation r
     const style = getComputedStyle(element);
     return { "background-color": style.backgroundColor, color: style.color, "border-top-color": style.borderTopColor };
   });
+
   await page.goto("/adminDashboard/events");
   const createEvent = page.getByRole("link", { name: "Create Event", exact: true });
   await expectActionIcon(createEvent, "plus-circle");
   await expect(createEvent).toHaveAttribute("href", "/adminDashboard/addEvent");
   for (const [property, color] of Object.entries(colors)) await expect(createEvent).toHaveCSS(property, color);
+});
+
+test("Account List filters accounts by one or more assigned roles", async ({ page }) => {
+  const accounts = [
+    { id: 1, first_name: "Admin", last_name: "Member", account_email: "admin@example.test",
+      assigned_roles: "Administrator,Member" },
+    { id: 2, first_name: "Regular", last_name: "Member", account_email: "member@example.test",
+      assigned_roles: "Member" },
+    { id: 3, first_name: "Event", last_name: "Volunteer", account_email: "volunteer@example.test",
+      assigned_roles: "Volunteer" },
+  ];
+  await mockAdmin(page, { "/auth/accounts": accounts });
+  await page.goto("/adminDashboard/accounts");
+
+  const filter = page.locator("#account-role-filter-toggle");
+  const filterCard = page.locator(".card").filter({ has: filter });
+  await expect(filterCard).toBeVisible();
+  const [cardWidth, listWidth] = await filterCard.evaluate((card) => [
+    card.getBoundingClientRect().width, card.parentElement.getBoundingClientRect().width,
+  ]);
+  expect(cardWidth / listWidth).toBeCloseTo(0.2, 2);
+  await expect(page.getByText("Select Roles", { exact: true })).toBeVisible();
+  await expect(filter).toHaveText("All roles");
+  await expect(page.getByRole("row")).toHaveCount(4);
+  await filter.click();
+  const roleFilters = page.getByRole("group", { name: "Account role filters", exact: true });
+  const administrator = roleFilters.getByRole("checkbox", { name: "Administrator", exact: true });
+  const volunteer = roleFilters.getByRole("checkbox", { name: "Volunteer", exact: true });
+  await expect(roleFilters.getByRole("checkbox", { name: "All roles", exact: true })).toBeVisible();
+  await administrator.check();
+  await expect(filter).toHaveText("Administrator");
+  await expect(page.getByRole("row")).toHaveCount(2);
+  await expect(page.getByText("admin@example.test")).toBeVisible();
+  await volunteer.check();
+  await expect(filter).toHaveText("Administrator, Volunteer");
+  await expect(page.getByRole("row")).toHaveCount(3);
+  await expect(page.getByText("volunteer@example.test")).toBeVisible();
+  await expect(page.getByText("member@example.test")).toHaveCount(0);
+  await administrator.uncheck();
+  await expect(filter).toHaveText("Volunteer");
+  await expect(page.getByRole("row")).toHaveCount(2);
+  await expect(page.getByText("admin@example.test")).toHaveCount(0);
+  await expect(page.getByText("volunteer@example.test")).toBeVisible();
+  await roleFilters.getByRole("checkbox", { name: "All roles", exact: true }).check();
+  await expect(filter).toHaveText("All roles");
+  await expect(page.getByRole("row")).toHaveCount(4);
+});
+
+test("Account Report shows the account count for each role type", async ({ page }) => {
+  const roles = [
+    { id: 1, role: "Administrator" },
+    { id: 2, role: "Member" },
+    { id: 3, role: "Volunteer" },
+    { id: 4, role: "Non-member" },
+    { id: 5, role: "Unused" },
+  ];
+  const accounts = [
+    { id: 1, assigned_roles: "Administrator,Member" },
+    { id: 2, assigned_roles: "Member" },
+    { id: 3, assigned_roles: "Volunteer" },
+    { id: 4, assigned_roles: "Non-member" },
+    { id: 5, assigned_roles: "" },
+  ];
+  await mockAdmin(page, {
+    "/auth/roleTypes": roles,
+    "/auth/accounts": accounts,
+    "/auth/adminRecords": [{ id: 1, account_email: "admin@example.test" }],
+    "/auth/adminCount": [{ count: 1 }],
+    "/auth/accountCount": [{ count: 5 }],
+    "/auth/memberCount": [{ count: 0 }],
+  });
+  await page.goto("/adminDashboard");
+  const homeCard = page.locator(".p-3.d-flex.justify-content-around.mt-3.text-white .w-25").first();
+  await expect(homeCard).toBeVisible();
+  const homeCardSize = await homeCard.evaluate((card) => ({
+    width: card.getBoundingClientRect().width,
+    height: card.getBoundingClientRect().height,
+  }));
+  await page.goto("/adminDashboard/accountReport");
+
+  await expect(page.getByRole("heading", { name: "Account Report", exact: true })).toBeVisible();
+  const rows = page.locator(".p-3.d-flex.gap-4.mt-3.text-white");
+  await expect(rows).toHaveCount(2);
+  const cards = rows.locator(".w-25");
+  await expect(cards).toHaveCount(5);
+  await expect(rows.nth(0).locator(".w-25")).toHaveCount(3);
+  await expect(rows.nth(1).locator(".w-25")).toHaveCount(2);
+  const accountCardLeft = await cards.first().evaluate((card) =>
+    card.getBoundingClientRect().left - card.parentElement.getBoundingClientRect().left);
+  expect(accountCardLeft).toBeCloseTo(16, 0);
+  expect(await cards.locator("h4").allTextContents())
+    .toEqual(["Accounts", "Administrators", "Members", "Volunteers", "Unused"]);
+  const reportCardSize = await cards.first().evaluate((card) => ({
+    width: card.getBoundingClientRect().width,
+    height: card.getBoundingClientRect().height,
+  }));
+  expect(reportCardSize.width).toBeCloseTo(homeCardSize.width, 0);
+  expect(reportCardSize.height).toBeCloseTo(homeCardSize.height, 0);
+
+  for (const [role, count] of [
+    ["Accounts", "1"], ["Administrators", "1"], ["Members", "2"], ["Volunteers", "1"], ["Unused", "0"],
+  ]) {
+    const card = cards
+      .filter({ has: page.getByRole("heading", { name: role, exact: true }) });
+    await expect(card).toBeVisible();
+    await expect(card.getByRole("heading", { name: "Total:", exact: true })).toBeVisible();
+    await expect(card.getByRole("heading", { name: count, exact: true })).toBeVisible();
+  }
+});
+
+test("Membership Report shows a total followed by counts for every membership category", async ({ page }) => {
+  const categories = [
+    { id: 1, category: "Adult" },
+    { id: 2, category: "Senior" },
+    { id: 3, category: "Youth" },
+  ];
+  const members = [
+    { id: 1, membership_category: "Adult", membership_price_paid_cents: 1250 },
+    { id: 2, membership_category: "Adult", membership_price_paid_cents: 500 },
+    { id: 3, membership_category: "Senior", membership_price_paid_cents: 4500 },
+    { id: 4, membership_category: "Adult", membership_price_paid_cents: null },
+  ];
+  await mockAdmin(page, { "/auth/membershipCategories": categories, "/auth/members": members });
+  await page.goto("/adminDashboard/membershipReport");
+
+  await expect(page.getByRole("heading", { name: "Membership Report", exact: true })).toBeVisible();
+  const rows = page.locator(".p-3.d-flex.gap-4.mt-3.text-white");
+  await expect(rows).toHaveCount(2);
+  const cards = rows.locator(".w-25");
+  await expect(cards).toHaveCount(4);
+  await expect(rows.nth(0).locator(".w-25")).toHaveCount(3);
+  await expect(rows.nth(1).locator(".w-25")).toHaveCount(1);
+  const membershipCardLeft = await cards.first().evaluate((card) =>
+    card.getBoundingClientRect().left - card.parentElement.getBoundingClientRect().left);
+  expect(membershipCardLeft).toBeCloseTo(16, 0);
+  expect(await cards.locator("h4").allTextContents()).toEqual(["Total", "Adult", "Senior", "Youth"]);
+
+  for (const [title, label, count] of [
+    ["Total", "Members:", "4 ($62.50)"], ["Adult", "Members:", "3 ($17.50)"],
+    ["Senior", "Members:", "1 ($45.00)"], ["Youth", "Members:", "0 ($0.00)"],
+  ]) {
+    const card = cards.filter({ has: page.locator("h4").getByText(title, { exact: true }) });
+    await expect(card.locator("h5").first()).toHaveText(label);
+    await expect(card.locator("h5").last()).toHaveText(count);
+  }
 });
 
 test("Product Type add controls are blue and retain their icons and route", async ({ page }) => {

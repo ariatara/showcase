@@ -1,8 +1,8 @@
 import Axios from "axios";
 import { ServerLocation } from "./Locations.js";
-import { prepareEventPayload, missingEventFields, completeProducts } from "./EventValidation.js";
+import { prepareEventPayload, missingEventFields, productValidationErrors } from "./EventValidation.js";
 
-export async function saveEvent({ details, products, nonMemberProducts, id }, client = Axios) {
+export async function saveEvent({ details, products, nonMemberProducts, id, allowPartialProducts = false }, client = Axios) {
   const payload = prepareEventPayload(details);
   const missing = missingEventFields(payload);
   if (missing.length) throw new Error(`Complete the following fields: ${missing.join(", ")}.`);
@@ -19,13 +19,15 @@ export async function saveEvent({ details, products, nonMemberProducts, id }, cl
     version: details.nonMemberProductsVersion, receipt: "nonMemberProductReceipt", label: "Non-member products", requiresTarget: false });
   const warnings = [];
   for (const collection of collections) {
-    if (!completeProducts(collection.rows, { requiresTarget: collection.requiresTarget })) {
-      warnings.push(`Event saved. ${collection.label} were not saved; complete all product rows and save again.`);
+    const errors = productValidationErrors(collection.rows, { requiresTarget: collection.requiresTarget, allowPartial: allowPartialProducts });
+    if (errors.length) {
+      warnings.push(`Event saved. ${collection.label} were not saved; ${allowPartialProducts ? "correct the following" : "complete all product rows"} and save again:\n${errors.join("\n")}`);
       continue;
     }
     if (!id && collection.rows.length === 0) continue;
     const productPayload = collection.rows.map((product) => ({ ...product, eventURL: saved.url }));
-    const options = { headers: { "X-Product-Version": collection.version } };
+    const options = { headers: { "X-Product-Version": collection.version,
+      ...(allowPartialProducts ? { "X-Product-Save-Mode": "draft" } : {}) } };
     try {
       const productResponse = !id && collection.requiresTarget
         ? await client.post(ServerLocation("/auth/memberProducts"), productPayload, options)

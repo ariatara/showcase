@@ -1,25 +1,15 @@
-import { Link, Outlet, useNavigate } from "react-router-dom";
+import { Link, Outlet } from "react-router-dom";
 import "bootstrap-icons/font/bootstrap-icons.css";
 import Axios from "axios";
 
 const AdminDashboard = () => {
-  const NavigateTo = useNavigate();
-
   Axios.defaults.withCredentials = true;
-
-  const handleLogout = () => {
-    Axios.get("http://localhost:3000/auth/logout").then((result) => {
-      if (result.data.Status) {
-        sessionStorage.removeItem("loginSession");
-        NavigateTo("/");
-      }
-    });
-  };
 
   return (
     <div data-bs-theme="dark" className="container-fluid pt-6 bg-dark">
       <div className="row flex-nowrap">
-        <div className="col-auto col-md-3 col-xl-2 px-sm-2 px-0 bg-dark bg-opacity-75">
+        <div className="col-auto col-md-3 col-xl-2 px-sm-2 px-0 bg-dark bg-opacity-75 position-relative shadow"
+          style={{ zIndex: 1 }}>
           <div className="d-flex flex-column align-items-center align-items-sm-start px-3 pt-2 text-white min-vh-100">
             <Link
               to="/adminDashboard"
@@ -84,6 +74,15 @@ const AdminDashboard = () => {
                   </span>
                 </Link>
               </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/productTypes"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-ticket-detailed ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Product Types</span>
+                </Link>
+              </li>
               <hr></hr>
               <li className="w-100">
                 <Link
@@ -100,17 +99,44 @@ const AdminDashboard = () => {
                   className="nav-link px-0 align-middle text-white"
                 >
                   <i className="bi-people-fill ms-2"></i>
-                  <span className="ms-2 d-none d-sm-inline">Member List</span>
+                  <span className="ms-2 d-none d-sm-inline">Membership List</span>
+                </Link>
+              </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/orders"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-receipt ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Event Order List</span>
                 </Link>
               </li>
               <hr></hr>
               <li className="w-100">
                 <Link
-                  to="/adminDashboard/productTypes"
+                  to="/adminDashboard/accountReport"
                   className="nav-link px-0 align-middle text-white"
                 >
-                  <i className="bi-ticket-detailed ms-2"></i>
-                  <span className="ms-2 d-none d-sm-inline">Product Types</span>
+                  <i className="bi-person-lines-fill ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Account Report</span>
+                </Link>
+              </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/membershipReport"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-person-vcard ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Membership Report</span>
+                </Link>
+              </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/eventOrderReport"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-receipt-cutoff ms-2"></i>
+                  <span className="ms-2 d-none d-sm-inline">Event Order Report</span>
                 </Link>
               </li>
               <hr></hr>
@@ -132,20 +158,22 @@ const AdminDashboard = () => {
                   <span className="ms-2 d-none d-sm-inline">Page List</span>
                 </Link>
               </li>
+              <li className="w-100">
+                <Link
+                  to="/adminDashboard/editMainMenu"
+                  className="nav-link px-0 align-middle text-white"
+                >
+                  <i className="bi-list-nested ms-2" aria-hidden="true"></i>
+                  <span className="ms-2 d-none d-sm-inline">Main Menu</span>
+                </Link>
+              </li>
               <li className="w-100"><Link to="/adminDashboard/commerce" className="nav-link px-0 align-middle text-white">
                 <i className="bi-cart ms-2" aria-hidden="true"></i><span className="ms-2 d-none d-sm-inline">Commerce</span>
               </Link></li>
-              <hr></hr>
-              <li className="w-100" onClick={handleLogout}>
-                <Link className="nav-link px-0 align-middle text-warning">
-                  <i className="bi-box-arrow-right ms-2"></i>
-                  <span className="ms-2 d-none d-sm-inline">Logout</span>
-                </Link>
-              </li>
             </ul>
           </div>
         </div>
-        <div className="col p-0 m-0">
+        <div className="col p-0 m-0" style={{ minWidth: 0 }}>
           <div className="p-2 d-flex justify-content-center shadow text-white">
             <h3>Administrator Dashboard</h3>
           </div>

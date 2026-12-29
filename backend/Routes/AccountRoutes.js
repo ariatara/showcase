@@ -2,6 +2,7 @@ import Express from "express";
 import AuthenticateToken from "../Middlewares/TokenValidation.js";
 import AuthorizeRoles from "../Middlewares/RoleAuthorization.js";
 import { ROLES } from "../Configurations/Roles.js";
+import { authorizeCommerce } from "../Middlewares/CommerceAuthorization.js";
 import {
   accountDetailsAccountAccess,
   accountMembersAccountAccess,
@@ -15,7 +16,10 @@ import {
   deleteMemberAccountAccess,
 } from "../Controllers/AccountAccess.js";
 
+export function createAccountRouter(store, config, google) {
 const AccountRouter = Express.Router();
+if (google) AccountRouter.use("/google", google);
+AccountRouter.use(Express.json());
 
 AccountRouter.get(
   "/ageGroups",
@@ -47,7 +51,7 @@ AccountRouter.get(
 
 AccountRouter.post(
   "/registerMember",
-  AuthenticateToken,
+  ...authorizeCommerce(store, config),
   AuthorizeRoles(ROLES.ADMINISTRATOR, ROLES.MEMBER, ROLES.NONMEMBER),
   registerMemberAccountAccess
 );
@@ -61,14 +65,14 @@ AccountRouter.get(
 
 AccountRouter.put(
   "/members/:id",
-  AuthenticateToken,
+  ...authorizeCommerce(store, config),
   AuthorizeRoles(ROLES.ADMINISTRATOR, ROLES.MEMBER, ROLES.NONMEMBER),
   updateMemberAccountAccess
 );
 
 AccountRouter.delete(
   "/members/:id",
-  AuthenticateToken,
+  ...authorizeCommerce(store, config),
   AuthorizeRoles(ROLES.ADMINISTRATOR, ROLES.MEMBER, ROLES.NONMEMBER),
   deleteMemberAccountAccess
 );
@@ -87,4 +91,5 @@ AccountRouter.get(
   logoutAccountAccess
 );
 
-export default AccountRouter;
+return AccountRouter;
+}

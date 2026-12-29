@@ -1,16 +1,21 @@
 import ActionLabel from "../ActionLabel";
 import { useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import Axios from "axios";
 import loginStyle from "../../../css/Login.module.css";
-import Popup from "../Popup";
+import Popup, { PopupCloseButton } from "../Popup";
+import { useDraggablePanel } from "../../Utilities/useDraggablePanel";
+import { ServerLocation } from "../../Utilities/Locations";
 
 const CreateAccount = () => {
+  const navigate = useNavigate();
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [hasAcceptedAgreement, setHasAcceptedAgreement] = useState(false);
   const [error, setError] = useState("");
   const [created, setCreated] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const passwordNotificationRef = useRef(null);
+  const { isDragging, dragProps } = useDraggablePanel();
 
   const [account, setAccount] = useState({
     first_name: "",
@@ -21,7 +26,7 @@ const CreateAccount = () => {
 
   const handleSubmit = async (event) => {
     event.preventDefault();
-    if (submitting || created) return;
+    if (submitting || created || !hasAcceptedAgreement) return;
     setError("");
     if (account.account_password !== confirmPassword) {
       passwordNotificationRef.current?.showModal();
@@ -30,7 +35,7 @@ const CreateAccount = () => {
 
     setSubmitting(true);
     try {
-      const result = await Axios.post("http://localhost:3000/user/createAccount", account);
+      const result = await Axios.post(ServerLocation("/user/createAccount"), account);
       if (result.data.Status) {
         setCreated(true);
         setAccount((current) => ({ ...current, account_password: "" }));
@@ -47,10 +52,12 @@ const CreateAccount = () => {
 
   return (
     <main className={`${loginStyle.registrationPage} d-flex justify-content-center align-items-center`}>
-      <div className={`${loginStyle.loginForm} ${loginStyle.registrationForm} p-4 p-sm-5 rounded-5 border text-orangered`}>
-        {error && <div className="text-warning" role="alert">{error}</div>}
-        <h3>Create Account</h3>
-        {created ? <p role="status" className="text-white">
+      <div {...dragProps} className={`${loginStyle.loginForm} ${loginStyle.registrationForm} ${loginStyle.draggableForm} ${isDragging ? loginStyle.dragging : ""} p-4 p-sm-5 rounded-5 border text-orangered`}>
+        {!created && <PopupCloseButton label="Cancel" className={loginStyle.cancelButton}
+          disabled={submitting} onClick={() => navigate("/login")} />}
+        <h3><span data-no-drag>Create Account</span></h3>
+        {error && <div className="text-warning" role="alert" data-no-drag>{error}</div>}
+        {created ? <p role="status" className="text-white" data-no-drag>
           Account created successfully. <Link to="/login" className={loginStyle.loginLink}>Sign in here.</Link>
         </p> : <form className="row g-3" onSubmit={handleSubmit}>
           <div className="col-12">
@@ -134,7 +141,18 @@ const CreateAccount = () => {
             />
           </div>
           <div className="text-center">
-            <button className={`${loginStyle.loginButton} my-2`} disabled={submitting}>
+            <label className="d-block text-white">
+              <input
+                type="checkbox"
+                className="me-1"
+                required
+                checked={hasAcceptedAgreement}
+                disabled={submitting}
+                onChange={(event) => setHasAcceptedAgreement(event.target.checked)}
+              />
+              I have read the Uttoron Account Agreement
+            </label>
+            <button className={`${loginStyle.loginButton} my-2`} disabled={submitting || !hasAcceptedAgreement}>
               <ActionLabel action="register">{submitting ? "Creating account..." : "Create Account"}</ActionLabel>
             </button>
           </div>

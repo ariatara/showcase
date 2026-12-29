@@ -11,7 +11,6 @@ import Popup from "../Popup";
 import { ServerLocation } from "../../Utilities/Locations";
 import EditMemberProducts from "./EditMemberProducts";
 import EventProductTabs from "./EventProductTabs";
-import UploadedFileNames from "./UploadedFileNames";
 import { eventFromRow } from "../../Utilities/EventValidation";
 import { saveEvent } from "../../Utilities/SaveEvent";
 import { UploadFileByFieldName } from "../../Utilities/Uploads";
@@ -162,7 +161,7 @@ export const EditEvent = () => {
     setSaving(true);
     try {
       const result = await saveEvent({ details: { ...eventDetails, nonMemberProductsVersion }, products: productDetails,
-        nonMemberProducts: nonMemberProductDetails, id: eventDetails.eventId });
+        nonMemberProducts: nonMemberProductDetails, id: eventDetails.eventId, allowPartialProducts: true });
       if (result.productReceipt) {
         setProductReceipt(result.productReceipt);
         setEventDetails((current) => ({ ...current, productsVersion: result.productReceipt.version }));
@@ -338,7 +337,9 @@ export const EditEvent = () => {
         </div>
         <fieldset className={eventStyle.imageUploadContainer}>
           <legend className={eventStyle.boxHeading}><span className="h6">Banner Background Image:</span></legend>
-          <UploadedFileNames fileNames={eventDetails.bannerBackground} />
+          {typeof eventDetails.bannerBackground === "string" && eventDetails.bannerBackground &&
+            <p role="status" className="ms-2 mb-2 small text-break">
+              <span>{eventDetails.bannerBackground.replace(/^bannerBackground_\d+_/, "")}</span> uploaded</p>}
           <div className="input-group mb-2">
             <input
               className="form-control"

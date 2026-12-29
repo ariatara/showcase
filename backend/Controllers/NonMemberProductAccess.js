@@ -33,7 +33,8 @@ export function createNonMemberProductHandlers(db, connect) {
     let connection;
     try {
       connection = connect().promise();
-      const saved = await replaceNonMemberProducts(connection, request.params.event_url, request.body, expectedVersion);
+      const saved = await replaceNonMemberProducts(connection, request.params.event_url, request.body, expectedVersion,
+        { allowPartial: request.get("X-Product-Save-Mode") === "draft" });
       return response.json({ Status: true, Result: saved });
     } catch (error) {
       return productError(response, error);

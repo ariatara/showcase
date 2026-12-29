@@ -13,22 +13,23 @@ import { SECRETS } from "../Configurations/Secrets.js";
 import { createEventHandlers } from "../Controllers/EventAccess.js";
 import { replaceMemberProducts } from "../Utilities/MemberProductWrites.js";
 import { EVENT_TEMPLATE_IDS } from "../Utilities/EventTemplates.js";
+import { runScript } from "./CommerceFixtures.js";
 
 // Explicitly opt in: tests create/drop only their own uniquely named databases.
 const enabled = process.env.EVENT_TEST_MYSQL === "1";
 const bootstrap = await readFile(new URL("../../datastore/Schema/BackendSchema.mysql.sql", import.meta.url), "utf8");
+const legacyBootstrap = await readFile(new URL("./Fixtures/BackendBeforeCommerce.mysql.sql", import.meta.url), "utf8");
 const migration = await readFile(new URL("../../datastore/Migrations/001_events_partial_save.mysql.sql", import.meta.url), "utf8");
 const oldEvents = await readFile(new URL("./Fixtures/EventsBeforePartialSave.mysql.sql", import.meta.url), "utf8");
 const templateMigration = await readFile(new URL("../../datastore/Migrations/002_event_templates.mysql.sql", import.meta.url), "utf8");
 const commerceMigration = await readFile(new URL("../../datastore/Migrations/003_event_commerce.mysql.sql", import.meta.url), "utf8");
-
-async function runScript(db, script, database) {
-  const scoped = script.replaceAll("showcase.", `\`${database}\`.`)
-    .replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\r\n]*/g, "");
-  for (const statement of scoped.split(";").map((sql) => sql.trim()).filter(Boolean)) {
-    await db.query(statement);
-  }
-}
+const nonMemberMigration = await readFile(new URL("../../datastore/Migrations/004_non_member_product_editing.mysql.sql", import.meta.url), "utf8");
+const partialProductMigration = await readFile(new URL("../../datastore/Migrations/005_partial_product_save.mysql.sql", import.meta.url), "utf8");
+const freeProductMigration = await readFile(new URL("../../datastore/Migrations/006_free_product_prices.mysql.sql", import.meta.url), "utf8");
+const optionalTargetMigration = await readFile(new URL("../../datastore/Migrations/007_optional_member_product_targets.mysql.sql", import.meta.url), "utf8");
+const cartMigration = await readFile(new URL("../../datastore/Migrations/008_event_product_cart.mysql.sql", import.meta.url), "utf8");
+const membershipMigration = await readFile(new URL("../../datastore/Migrations/009_paid_membership_registration.mysql.sql", import.meta.url), "utf8");
+const membershipStatusMigration = await readFile(new URL("../../datastore/Migrations/010_membership_status.mysql.sql", import.meta.url), "utf8");
 
 for (const upgrade of [false, true]) {
   test(`MySQL ${upgrade ? "upgrade" : "fresh bootstrap"}: draft lifecycle, CHECKs and product integrity`,
@@ -63,7 +64,7 @@ for (const upgrade of [false, true]) {
       if (upgrade) {
         await runScript(db, oldEvents, database);
       }
-      await runScript(db, bootstrap, database);
+      await runScript(db, upgrade ? legacyBootstrap : bootstrap, database);
       if (upgrade) {
         await assert.rejects(db.query("INSERT INTO events (url, page_title) VALUES ('old_draft', 'Old draft')"));
         await db.query(`INSERT INTO events (url, page_title, event_title, start_date, start_time,
@@ -83,8 +84,15 @@ for (const upgrade of [false, true]) {
       if (upgrade) {
         await assert.rejects(db.query("SELECT view_template FROM events LIMIT 1"), { code: "ER_BAD_FIELD_ERROR" });
         await runScript(db, templateMigration, database);
+        await runScript(db, commerceMigration, database);
+        await runScript(db, nonMemberMigration, database);
+        await runScript(db, partialProductMigration, database);
+        await runScript(db, freeProductMigration, database);
+        await runScript(db, optionalTargetMigration, database);
+        await runScript(db, cartMigration, database);
+        await runScript(db, membershipMigration, database);
+        await runScript(db, membershipStatusMigration, database);
       }
-      await runScript(db, commerceMigration, database);
       const app = Express();
       app.use(Express.json());
       app.use(CookieParser());

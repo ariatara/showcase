@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { runSql } from "./CommerceFixtures.js";
 import { randomUUID } from "node:crypto";
 import Express from "express";
 import CookieParser from "cookie-parser";
@@ -26,10 +26,7 @@ test("Product Types API persists edits/deletes and protects product references a
     await db.query(`CREATE DATABASE \`${database}\``);
     created = true;
     await db.changeUser({ database });
-    const bootstrap = await readFile(new URL("../../datastore/Schema/BackendSchema.mysql.sql", import.meta.url), "utf8");
-    const script = bootstrap.replaceAll("showcase.", `\`${database}\`.`)
-      .replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\r\n]*/g, "");
-    for (const sql of script.split(";").map((value) => value.trim()).filter(Boolean)) await db.query(sql);
+    await runSql(db, "../../datastore/Schema/BackendSchema.mysql.sql", database);
 
     const app = Express();
     app.use(Express.json(), CookieParser());

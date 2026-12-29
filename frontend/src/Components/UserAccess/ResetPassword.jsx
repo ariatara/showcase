@@ -1,5 +1,6 @@
 import { useState } from "react";
 import Axios from "axios";
+import { ServerLocation } from "../../Utilities/Locations";
 import { Link } from "react-router-dom";
 import { Eye, EyeSlash } from "phosphor-react";
 import loginStyle from "../../../css/Login.module.css";
@@ -20,7 +21,7 @@ const ResetPassword = () => {
 		setError("");
 		setIsSubmitting(true);
 
-		Axios.post("http://localhost:3000/user/requestPasswordReset", {
+		Axios.post(ServerLocation("/user/requestPasswordReset"), {
 			account_email: accountEmail,
 		})
 			.then((result) => {
@@ -41,7 +42,7 @@ const ResetPassword = () => {
 		setError("");
 		setIsSubmitting(true);
 
-		Axios.post("http://localhost:3000/user/verifyPasswordCode", {
+		Axios.post(ServerLocation("/user/verifyPasswordCode"), {
 			account_email: accountEmail,
 			reset_code: resetCode,
 		})
@@ -62,7 +63,7 @@ const ResetPassword = () => {
 		setError("");
 		setIsSubmitting(true);
 
-		Axios.post("http://localhost:3000/user/resetPassword", {
+		Axios.post(ServerLocation("/user/resetPassword"), {
 			account_email: accountEmail,
 			reset_code: resetCode,
 			account_password: accountPassword,

@@ -19,6 +19,7 @@ const actionIcons = {
   login: "box-arrow-in-right",
   logout: "box-arrow-right",
   cart: "cart-plus",
+  openCart: "cart",
   checkout: "credit-card",
   previous: "arrow-left",
   next: "arrow-right",

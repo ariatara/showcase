@@ -1,12 +1,17 @@
 import ActionLabel from "../ActionLabel";
-import { useEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
 import Axios from "axios";
 import { Link, useNavigate, useLocation } from "react-router-dom";
 import { localReturn } from "../../Utilities/CommerceApi";
+import { useDraggablePanel } from "../../Utilities/useDraggablePanel";
 import { Eye, EyeSlash } from "phosphor-react";
 import { ROLES } from "../../Configurations/Roles";
 import loginStyle from "../../../css/Login.module.css";
 import Popup from "../Popup";
+import GoogleButton from "../GoogleButton";
+import GoogleSignup from "./GoogleSignup";
+import { useGoogleEnabled } from "../../Utilities/GoogleLogin";
+import { ServerLocation } from "../../Utilities/Locations";
 
 const AccountLogin = () => {
   const [accountDetails, setAccountDetails] = useState({
@@ -15,111 +20,38 @@ const AccountLogin = () => {
   });
 
   const [error, setError] = useState();
+  const googleEnabled = useGoogleEnabled();
+  const [signup, setSignup] = useState(null);
   const [showPassword, setShowPassword] = useState(false);
   const [hasAcceptedAgreement, setHasAcceptedAgreement] = useState(false);
-  const [position, setPosition] = useState({ x: 0, y: 0 });
-  const [isDragging, setIsDragging] = useState(false);
-  const loginFormRef = useRef(null);
+  const { isDragging, dragProps } = useDraggablePanel();
   const loginNotificationRef = useRef(null);
-  const dragRef = useRef(null);
   const NavigateTo = useNavigate();
   const returnTo = localReturn(new URLSearchParams(useLocation().search).get("returnTo"));
   Axios.defaults.withCredentials = true;
 
-  useEffect(() => {
-    const resetPosition = () => {
-      dragRef.current = null;
-      setIsDragging(false);
-      setPosition({ x: 0, y: 0 });
-    };
-    window.addEventListener("resize", resetPosition);
-    return () => window.removeEventListener("resize", resetPosition);
-  }, []);
-
-  const handleDragStart = (event) => {
-    if (event.button !== 0 || !event.isPrimary || dragRef.current) return;
-    if (event.target.closest("input, button, a, label, [data-no-drag]")) return;
-
-    const bounds = loginFormRef.current.getBoundingClientRect();
-    const topBoundary =
-      document.getElementById("MainNavigation")?.getBoundingClientRect().bottom ?? 0;
-    const minX = position.x - bounds.left;
-    const minY = position.y - bounds.top + topBoundary;
-    event.currentTarget.setPointerCapture(event.pointerId);
-    dragRef.current = {
-      pointerId: event.pointerId,
-      startX: event.clientX - position.x,
-      startY: event.clientY - position.y,
-      minX,
-      minY,
-      maxX: minX + Math.max(0, document.documentElement.clientWidth - bounds.width),
-      maxY: minY + Math.max(0, window.innerHeight - topBoundary - bounds.height),
-    };
-    setIsDragging(true);
-    event.preventDefault();
-  };
-
-  const handleDragMove = (event) => {
-    const drag = dragRef.current;
-    if (!drag || drag.pointerId !== event.pointerId) return;
-    if (!event.currentTarget.hasPointerCapture(event.pointerId)) {
-      handleDragEnd(event);
+  const finishLogin = (data) => {
+    if (!data.login_status) {
+      setError(data.Error || "Unable to sign in. Please try again.");
       return;
     }
-
-    setPosition({
-      x: Math.max(drag.minX, Math.min(drag.maxX, event.clientX - drag.startX)),
-      y: Math.max(drag.minY, Math.min(drag.maxY, event.clientY - drag.startY)),
-    });
-  };
-
-  const handleDragEnd = (event) => {
-    if (dragRef.current?.pointerId === event.pointerId) {
-      dragRef.current = null;
-      setIsDragging(false);
-    }
-    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-      event.currentTarget.releasePointerCapture(event.pointerId);
-    }
+    const email = encodeURIComponent(data.account_email || accountDetails.account_email);
+    const roles = data.account_roles;
+    sessionStorage.setItem("loginSession", JSON.stringify({ roles, expiry: data.login_expiry }));
+    if (roles.includes(ROLES.ADMINISTRATOR)) NavigateTo(returnTo || "/adminDashboard");
+    else if (roles.includes(ROLES.MEMBER) || roles.includes(ROLES.NONMEMBER)) NavigateTo(returnTo || `/accountDashboard/${email}`);
+    else NavigateTo(returnTo || `/accountDashboard/${email}/viewOrders`);
   };
 
   const handleLogin = (event) => {
     event.preventDefault();
     setError(undefined);
-    Axios.post("http://localhost:3000/user", accountDetails)
-      .then((result) => {
-        if (result.data.login_status) {
-          if (result.data.account_roles.includes(ROLES.ADMINISTRATOR)) {
-            sessionStorage.setItem(
-              "loginSession",
-              JSON.stringify({
-                roles: result.data.account_roles,
-                expiry: result.data.login_expiry,
-              })
-            );
-            NavigateTo(returnTo || "/adminDashboard");
-          } else if (
-            result.data.account_roles.includes(ROLES.MEMBER) ||
-            result.data.account_roles.includes(ROLES.NONMEMBER)
-          ) {
-            sessionStorage.setItem(
-              "loginSession",
-              JSON.stringify({
-                roles: result.data.account_roles,
-                expiry: result.data.login_expiry,
-              })
-            );
-            NavigateTo(returnTo || "/accountDashboard/" + accountDetails.account_email);
-          }
-        } else {
-          setError(result.data.Error);
-        }
-      })
+    Axios.post(ServerLocation("/user"), accountDetails)
+      .then(({ data }) => finishLogin(data))
       .catch((error) => {
         if (error.response?.status === 401 || error.response?.status === 403) {
           loginNotificationRef.current?.showModal();
         } else {
-          console.log(error);
           setError("Unable to sign in. Please try again.");
         }
       });
@@ -130,19 +62,15 @@ const AccountLogin = () => {
       className={`${loginStyle.loginPage} d-flex justify-content-center align-items-center vh-100`}
     >
       <div
-        ref={loginFormRef}
-        className={`${loginStyle.loginForm} ${isDragging ? loginStyle.dragging : ""} p-5 rounded-5 border text-orangered`}
-        style={{ transform: `translate(${position.x}px, ${position.y}px)` }}
-        onPointerDown={handleDragStart}
-        onPointerMove={handleDragMove}
-        onPointerUp={handleDragEnd}
-        onPointerCancel={handleDragEnd}
-        onLostPointerCapture={handleDragEnd}
+        {...dragProps}
+        className={`${loginStyle.loginForm} ${loginStyle.accountLoginForm} ${loginStyle.draggableForm} ${isDragging ? loginStyle.dragging : ""} p-5 rounded-5 border text-orangered`}
       >
         <div className={`${loginStyle.loginError} text-warning`}>
           {error && <span data-no-drag>{error}</span>}
         </div>
-        <h3>
+        {signup && <GoogleSignup profile={signup} onLogin={finishLogin} onCancel={() => setSignup(null)} />}
+        {!signup && <>
+        <h3 className="text-center">
           <span data-no-drag>Account Login</span>
         </h3>
         <form onSubmit={handleLogin}>
@@ -230,6 +158,16 @@ const AccountLogin = () => {
             </Link>
           </div>
         </form>
+        {googleEnabled && <GoogleButton onSuccess={(data) => {
+          if (data.intent) {
+            setAccountDetails({ account_email: "", account_password: "" });
+            setShowPassword(false);
+            setHasAcceptedAgreement(false);
+            setError(undefined);
+            setSignup(data);
+          } else finishLogin(data);
+        }} />}
+        </>}
       </div>
       <Popup ref={loginNotificationRef} title="Sign In" message="Wrong username or password" />
     </div>

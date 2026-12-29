@@ -5,6 +5,8 @@ import { ROLES } from "../Configurations/Roles.js";
 import DatastoreConnection, { createDatastoreConnection } from "../Utilities/Datastore.js";
 import { createProductTypeRouter } from "./ProductTypeRoutes.js";
 import { createNonMemberProductRouter } from "./NonMemberProductRoutes.js";
+import { createAdminMainMenuRouter } from "./MainMenuRoutes.js";
+import { deleteMemberAdminAccess } from "../Controllers/AccountAccess.js";
 import {
   accountAdminAccess,
   accountCountAdminAccess,
@@ -46,6 +48,8 @@ import {
 } from "../Controllers/AdminAccess.js";
 
 const AdminRouter = Express.Router();
+
+AdminRouter.use("/mainMenu", createAdminMainMenuRouter(() => createDatastoreConnection().promise()));
 
 AdminRouter.post(
   "/addRoleType",
@@ -180,6 +184,13 @@ AdminRouter.put(
   AuthenticateToken,
   AuthorizeRoles(ROLES.ADMINISTRATOR),
   editMemberAdminAccess
+);
+
+AdminRouter.delete(
+  "/members/:id",
+  AuthenticateToken,
+  AuthorizeRoles(ROLES.ADMINISTRATOR),
+  deleteMemberAdminAccess
 );
 
 AdminRouter.get(

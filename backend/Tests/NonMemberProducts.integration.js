@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import Express from "express";
 import CookieParser from "cookie-parser";
@@ -9,6 +8,7 @@ import JWToken from "jsonwebtoken";
 import { SECRETS } from "../Configurations/Secrets.js";
 import { ROLES } from "../Configurations/Roles.js";
 import { createNonMemberProductRouter } from "../Routes/NonMemberProductRoutes.js";
+import { runSql } from "./CommerceFixtures.js";
 
 test("non-member API and migration preserve both audiences with independent, versioned writes",
   { skip: process.env.NON_MEMBER_PRODUCTS_TEST_MYSQL !== "1" }, async (t) => {
@@ -25,14 +25,8 @@ test("non-member API and migration preserve both audiences with independent, ver
     await db.query(`CREATE DATABASE \`${database}\``);
     created = true;
     await db.changeUser({ database });
-    const runScript = async (file) => {
-      const source = await readFile(new URL(`../../datastore/${file}`, import.meta.url), "utf8");
-      const script = source.replaceAll("showcase.", `\`${database}\`.`)
-        .replace(/\/\*[\s\S]*?\*\//g, "").replace(/--[^\r\n]*/g, "");
-      for (const sql of script.split(";").map((value) => value.trim()).filter(Boolean)) await db.query(sql);
-    };
-    await runScript("Schema/BackendSchema.mysql.sql");
-    await runScript("Migrations/003_event_commerce.mysql.sql");
+    await runSql(db, "./Fixtures/BackendBeforeCommerce.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/003_event_commerce.mysql.sql", database);
     await db.query("INSERT INTO events (page_title, url) VALUES ('First event', 'fair'), ('Other event', 'other')");
     await db.query("INSERT INTO product_types (`type`) VALUES ('Ticket')");
     await db.query("INSERT IGNORE INTO membership_categories (category) VALUES ('Adult')");
@@ -40,7 +34,13 @@ test("non-member API and migration preserve both audiences with independent, ver
       VALUES ('Member ticket', 'Ticket', 'Adult', 12.75, 10, 'fair', '2026-12-01')`);
     await db.query(`INSERT INTO non_member_products (name, type, price, inventory, event_url, event_date)
       VALUES ('Guest ticket', 'Ticket', 20, 5, 'fair', '2026-12-01'), ('Other ticket', 'Ticket', 25, 2, 'other', '2026-12-01')`);
-    await runScript("Migrations/004_non_member_product_editing.mysql.sql");
+    await runSql(db, "../../datastore/Migrations/004_non_member_product_editing.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/005_partial_product_save.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/006_free_product_prices.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/007_optional_member_product_targets.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/008_event_product_cart.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/009_paid_membership_registration.mysql.sql", database);
+    await runSql(db, "../../datastore/Migrations/010_membership_status.mysql.sql", database);
     const [legacy] = await db.query("SELECT id, name, price, inventory, active, version FROM non_member_products ORDER BY id");
     assert.deepEqual(legacy.map(({ price, active, version }) => [price, active, version]), [["20.00", 1, 1], ["25.00", 1, 1]]);
     const [memberBefore] = await db.query("SELECT * FROM member_products");
@@ -55,9 +55,10 @@ test("non-member API and migration preserve both audiences with independent, ver
     const base = `http://127.0.0.1:${server.address().port}/auth/nonMemberProducts`;
     const token = (role) => JWToken.sign({ account_roles: [role] }, SECRETS.SITEKEY, { expiresIn: "5m" });
     const admin = token(ROLES.ADMINISTRATOR), member = token(ROLES.MEMBER);
-    const request = async (method = "GET", body, version = 1, credential = admin, event = "fair") => {
+    const request = async (method = "GET", body, version = 1, credential = admin, event = "fair", partial = false) => {
       const response = await fetch(`${base}/${event}`, { method,
         headers: { "Content-Type": "application/json", ...(version === null ? {} : { "X-Product-Version": String(version) }),
+          ...(partial ? { "X-Product-Save-Mode": "draft" } : {}),
           ...(credential ? { Cookie: `loginToken=${credential}` } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
@@ -128,5 +129,18 @@ test("non-member API and migration preserve both audiences with independent, ver
       assert.equal(Number(retired.active), 0);
       assert.deepEqual((await db.query("SELECT * FROM member_products"))[0], memberBefore);
       assert.deepEqual((await db.query("SELECT * FROM non_member_products WHERE event_url='other'"))[0], otherBefore);
+    });
+
+    await t.test("draft-mode API preserves sparse rows, free prices and uploaded image names on reload", async () => {
+      const saved = await request("PUT", [{}, { productName: "Guest draft", productPrice: "0", productImage: "productImage_123_guest.png" }], 4, admin, "fair", true);
+      assert.equal(saved.Status, true, saved.Error);
+      const loaded = await request();
+      assert.equal(loaded.Result.length, 2);
+      assert.equal(loaded.Result[0].price, null);
+      assert.equal(loaded.Result[0].event_date, null);
+      assert.equal(loaded.Result[1].image_name, "productImage_123_guest.png");
+      assert.equal(loaded.Result[1].price, "0.00");
+      assert.ok(loaded.Result.every((row) => row.is_draft === 1));
+      assert.equal(loaded.Version, saved.Result.version);
     });
   });

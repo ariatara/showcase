@@ -1,7 +1,5 @@
-export function ServerLocation(relativePath) {
-  if (relativePath.startsWith("/")) {
-    return "http://localhost:3000" + relativePath;
-  }
+const apiOrigin = import.meta.env?.VITE_API_ORIGIN?.replace(/\/$/, "") || "http://localhost:3000";
 
-  return "http://localhost:3000/" + relativePath;
+export function ServerLocation(relativePath) {
+  return apiOrigin + (relativePath.startsWith("/") ? relativePath : "/" + relativePath);
 }

@@ -10,17 +10,21 @@ export function integer(value, label, min = 1, max = Number.MAX_SAFE_INTEGER) {
   return Number(value);
 }
 
+export function isCurrencyPrice(value) {
+  return ["string", "number"].includes(typeof value) && /^\d{1,10}(\.\d{1,2})?$/.test(String(value));
+}
+
 export function cents(value) {
-  if (!["string", "number"].includes(typeof value) || !/^\d{1,10}(\.\d{1,2})?$/.test(String(value))) {
-    throw new CommerceError(400, "Price must be a positive USD amount with at most two decimal places.");
+  if (!isCurrencyPrice(value)) {
+    throw new CommerceError(400, "Price must be a nonnegative USD amount with at most two decimal places.");
   }
   const [whole, fraction = ""] = String(value).split(".");
-  return integer(Number(BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"))), "Price cents");
+  return integer(Number(BigInt(whole) * 100n + BigInt(fraction.padEnd(2, "0"))), "Price cents", 0);
 }
 
 export function dollars(value) {
-  integer(value, "Amount", 0);
-  return `${Math.floor(value / 100)}.${String(value % 100).padStart(2, "0")}`;
+  const amount = BigInt(integer(value, "Amount", 0));
+  return `${amount / 100n}.${String(amount % 100n).padStart(2, "0")}`;
 }
 
 export function couponCode(value) {
@@ -31,17 +35,23 @@ export function couponCode(value) {
 }
 
 export function totals(lines, coupon, settings) {
-  let subtotal = 0n;
+  let subtotal = 0n, discountable = 0n;
   for (const line of lines) {
-    subtotal += BigInt(integer(line.unit_cents, "Price")) * BigInt(integer(line.quantity, "Quantity", 1, 99));
+    const amount = BigInt(integer(line.unit_cents, "Price", 0)) * BigInt(integer(line.quantity, "Quantity", 1, 99));
+    subtotal += amount;
+    if (line.product_kind !== "membership") discountable += amount;
   }
   const rounded = (amount, points) => (amount * BigInt(integer(points, "Percentage", 0, 10000)) + 5000n) / 10000n;
-  let discount = coupon ? (coupon.kind === "percent" ? rounded(subtotal, coupon.amount) : BigInt(integer(coupon.amount, "Discount"))) : 0n;
-  discount = discount > subtotal ? subtotal : discount;
-  const fee = settings.fee_enabled ? rounded(subtotal - discount, settings.fee_basis_points) +
-    BigInt(integer(settings.fee_fixed_cents, "Fixed fee", 0, 100000000)) : 0n;
+  if (coupon && !["percent", "fixed"].includes(coupon.kind)) throw new CommerceError(400, "Invalid coupon type.");
+  if (coupon && lines.some((line) => line.product_kind === "membership") && discountable === 0n) {
+    throw new CommerceError(400, "Coupons do not apply to membership fees. Remove the coupon to continue.");
+  }
+  let discount = coupon ? (coupon.kind === "percent" ? rounded(discountable, coupon.amount) : BigInt(integer(coupon.amount, "Discount"))) : 0n;
+  discount = discount > discountable ? discountable : discount;
+  const feePoints = settings.fee_enabled ? integer(settings.fee_basis_points, "Fee percentage", 0, 10000) : 0;
+  const fixedFee = settings.fee_enabled ? integer(settings.fee_fixed_cents, "Fixed fee", 0, 100000000) : 0;
+  const fee = subtotal > discount ? rounded(subtotal - discount, feePoints) + BigInt(fixedFee) : 0n;
   const total = subtotal - discount + fee;
-  if (total <= 0n) throw new CommerceError(400, "PayPal requires a positive payable total; free checkout is not supported.");
   return Object.fromEntries(Object.entries({ subtotal, discount, fee, total }).map(([key, value]) =>
     [key, integer(Number(value), "Order amount", 0)]));
 }

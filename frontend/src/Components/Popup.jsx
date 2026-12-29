@@ -4,6 +4,16 @@ import ActionLabel from "./ActionLabel";
 import loginStyle from "../../css/Login.module.css";
 import styles from "../../css/Popup.module.css";
 
+export function PopupCloseButton({ label, className = "", ...props }) {
+  return <button type="button" className={`${styles.close} btn btn-danger ${className}`} aria-label={label} title={label} {...props}>
+    <i className="bi bi-x-circle" aria-hidden="true" />
+  </button>;
+}
+
+PopupCloseButton.propTypes = {
+  label: PropTypes.string.isRequired, className: PropTypes.string,
+};
+
 export const PopupButton = forwardRef(function PopupButton({ action = "confirm", danger = false, children, className = "", ...props }, ref) {
   return <button ref={ref} type="button" {...props}
     className={`${danger ? `btn btn-danger ${styles.action}` : loginStyle.loginButton} ${className}`}>

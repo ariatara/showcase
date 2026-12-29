@@ -1,0 +1,3 @@
+.picture { display: grid; place-items: center; align-self: center; width: 6rem; max-width: 100%; }
+.picture img { display: block; width: 100%; height: auto; max-height: 6rem; object-fit: contain; }
+.picture span { padding: 6px; color: #d5dae0; font-size: .875rem; text-align: center; }

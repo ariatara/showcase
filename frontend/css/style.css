@@ -4140,9 +4140,6 @@ fieldset:disabled .btn {
   .dropdown:hover > .dropdown-menu {
     display: block;
   }
-  .dropdown > .dropdown-toggle:active {
-    pointer-events: none;
-  }
   .navbar-expand-sm {
     flex-wrap: nowrap;
     justify-content: flex-start;
@@ -4192,9 +4189,6 @@ fieldset:disabled .btn {
 @media (min-width: 768px) {
   .dropdown:hover > .dropdown-menu {
     display: block;
-  }
-  .dropdown > .dropdown-toggle:active {
-    pointer-events: none;
   }
   .navbar-expand-md {
     flex-wrap: nowrap;
@@ -4246,9 +4240,6 @@ fieldset:disabled .btn {
   .dropdown:hover > .dropdown-menu {
     display: block;
   }
-  .dropdown > .dropdown-toggle:active {
-    pointer-events: none;
-  }
   .navbar-expand-lg {
     flex-wrap: nowrap;
     justify-content: flex-start;
@@ -4299,9 +4290,6 @@ fieldset:disabled .btn {
   .dropdown:hover > .dropdown-menu {
     display: block;
   }
-  .dropdown > .dropdown-toggle:active {
-    pointer-events: none;
-  }
   .navbar-expand-xl {
     flex-wrap: nowrap;
     justify-content: flex-start;
@@ -4351,9 +4339,6 @@ fieldset:disabled .btn {
 @media (min-width: 1400px) {
   .dropdown:hover > .dropdown-menu {
     display: block;
-  }
-  .dropdown > .dropdown-toggle:active {
-    pointer-events: none;
   }
   .navbar-expand-xxl {
     flex-wrap: nowrap;

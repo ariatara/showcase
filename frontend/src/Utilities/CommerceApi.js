@@ -5,7 +5,7 @@ import { ServerLocation } from "./Locations.js";
 export const CommerceContext = createContext(null);
 export function useCommerceContext() {
   const value = useContext(CommerceContext);
-  if (!value) throw new Error("Member purchasing context is required.");
+  if (!value) throw new Error("Shopping cart context is required.");
   return value;
 }
 export async function commerceRequest(path, { method = "GET", body, csrf, signal } = {}, client = Axios) {
@@ -21,7 +21,12 @@ export async function commerceRequest(path, { method = "GET", body, csrf, signal
     throw error;
   }
 }
+export const orderEventQrUrl = (id) => ServerLocation(`/account/commerce/orders/${encodeURIComponent(id)}/event-qr.png`);
 export const usd = (value) => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(value / 100);
+export const formatOrderStatus = (status) => {
+  const label = status.replaceAll("_", " ");
+  return label.charAt(0).toUpperCase() + label.slice(1);
+};
 export function localReturn(value) {
   return typeof value === "string" && /^\/(?:events\/[^?#\\]+|shoppingArea|shoppingCheckout|orders\/[a-f0-9-]+)(?:\?[^\\#]*)?$/.test(value) &&
     ![...value].some((character) => character.charCodeAt(0) < 32) ? value : "";

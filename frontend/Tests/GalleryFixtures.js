@@ -67,7 +67,7 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
     const method = route.request().method();
     if (method === "OPTIONS") return route.fulfill({
       status: 204, headers: { "Access-Control-Allow-Origin": "http://127.0.0.1:5174",
-        "Access-Control-Allow-Credentials": "true", "Access-Control-Allow-Headers": "content-type,x-product-version,x-commerce-csrf",
+        "Access-Control-Allow-Credentials": "true", "Access-Control-Allow-Headers": "content-type,x-product-version,x-product-save-mode,x-commerce-csrf",
         "Access-Control-Allow-Methods": "GET,POST,PUT,OPTIONS" },
     });
     if (path.startsWith("/Uploads/")) {
@@ -75,6 +75,47 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
       const kind = ["portrait", "small", "lower"].find((key) => path.includes(key)) || "default";
       return route.fulfill({ contentType: "image/png", body: images[kind] });
     }
+    if (path === "/user/google/config" && route.request().method() === "GET") {
+      return route.fulfill({ json: { enabled: false } });
+    }
+    if (path === "/user/mainMenu") return route.fulfill({ json: { Status: true, Result: [
+      { title: "Charter", children: [] },
+      { title: "Membership", children: [
+        { label: "Membership Benefits", pageUrl: null },
+        { label: "Become A Member", pageUrl: null },
+        { label: "Membership Agreement", pageUrl: null },
+        { label: "Membership FAQ", pageUrl: null },
+      ] },
+      { title: "Events", children: [
+        { label: "Event Calendar", pageUrl: null },
+        { label: "Summer Picnic", pageUrl: null },
+        { label: "Event FAQ", pageUrl: null },
+      ] },
+      { title: "Youth of Uttoron (YOU)", children: [
+        { label: "Event Calendar", pageUrl: null },
+        { label: "Bangla School", pageUrl: null },
+        { label: "Submit Program Ideas", pageUrl: null },
+        { label: "YOU FAQ", pageUrl: null },
+      ] },
+      { title: "Resources", children: [
+        { label: "New To Seattle", pageUrl: null },
+        { label: "Publications", pageUrl: null },
+        { label: "Cultural Program Policy", pageUrl: null },
+        { label: "Communication FAQ", pageUrl: null },
+      ] },
+      { title: "Fund Raising", children: [
+        { label: "Sponsor Events", pageUrl: null },
+        { label: "Donate to Uttoron", pageUrl: null },
+      ] },
+      { title: "About Us", children: [
+        { label: "Contact Us", pageUrl: null },
+        { label: "Organization", pageUrl: null },
+        { label: "Constitution", pageUrl: null },
+        { label: "By-Laws", pageUrl: null },
+        { label: "Amendments", pageUrl: null },
+        { label: "Past Executive Committees", pageUrl: null },
+      ] },
+    ] } });
     if (path.startsWith("/auth/upload/")) {
       const field = path.split("/").at(-1);
       state.uploadAttempts.push(field);
@@ -106,11 +147,19 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
     if (path.startsWith("/user/events/") && !state.row.published) {
       return route.fulfill({ status: 404, json: { Status: false, Error: "Event not found." } });
     }
+    if (path.startsWith("/user/events/") && path.endsWith("/non-member-products")) {
+      return route.fulfill({ json: { Status: true, Result: { products: state.nonMemberProducts.map((product) => ({
+        id: product.id, name: product.name, image_name: product.image_name, available: product.inventory,
+        unit_cents: Math.round(Number(product.price) * 100), event_date: product.event_date,
+      })), next: null } } });
+    }
     if (path.startsWith("/user/events/") || path.startsWith("/auth/events/url/")) {
       return route.fulfill({ json: { Status: true, Result: [state.row] } });
     }
     if (path === "/auth/events") return route.fulfill({ json: { Status: true, Result: [state.row] } });
-    if (path === "/account/commerce/context") return route.fulfill({ status: 401, json: { Status: false, Error: "Sign in to purchase." } });
+    if (path === "/account/commerce/context" || /^\/account\/commerce\/events\/[^/]+\/products$/.test(path)) {
+      return route.fulfill({ status: 401, json: { Status: false, Error: "Sign in to purchase." } });
+    }
     if (path.startsWith("/auth/nonMemberProducts/")) {
       if (method === "GET") {
         if (state.failNonMemberLoad) return route.fulfill({ status: 500, json: { Status: false, Error: "Non-member products unavailable." } });
@@ -126,8 +175,9 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
       const saved = products.map((product, index) => ({ ...product, productId: product.productId ?? 201 + index,
         version: (product.version ?? 0) + 1 }));
       state.nonMemberProducts = saved.map((product) => ({ id: product.productId, version: product.version,
-        name: product.productName, type: product.productType, image_name: product.productImage,
-        price: product.productPrice, inventory: product.productInventory, event_date: product.eventDate }));
+        name: product.productName || null, type: product.productType || null, image_name: product.productImage,
+        price: product.productPrice === "" ? null : product.productPrice, inventory: product.productInventory === "" ? null : product.productInventory,
+        event_date: product.eventDate || null }));
       state.row.non_member_products_version++;
       return route.fulfill({ json: { Status: true, Result: { products: saved, version: state.row.non_member_products_version } } });
     }
@@ -137,6 +187,10 @@ export async function galleryFixture(page, { upper = 3, lower = 3 } = {}) {
     }
     if (["/auth/productTypes", "/auth/membershipCategories"].includes(path) || path.startsWith("/auth/memberProducts")) {
       return route.fulfill({ json: { Status: true, Result: [] } });
+    }
+    if (path.startsWith("/account/accountDetails/")) {
+      const account_email = path.slice("/account/accountDetails/".length);
+      return route.fulfill({ json: { Status: true, Result: [{ first_name: "Test", last_name: "Buyer", account_email }] } });
     }
     throw new Error(`Unexpected gallery fixture API request: ${method} ${path}`);
   });

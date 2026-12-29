@@ -1,9 +1,14 @@
 import { randomUUID } from "node:crypto";
-import { CommerceError, couponCode, integer } from "./CommerceMoney.js";
-import { hash, utcDate } from "./CommerceStore.js";
+import { CommerceError, couponCode, dollars, integer } from "./CommerceMoney.js";
+import { eventCartRows, lockEventCartRow, hash, utcDate, updateEventCartQuantity, removeEventLineState } from "./CommerceStore.js";
 import { verifyOrder, verifyPayment } from "../Services/PayPalClient.js";
+import { productReference, lockProducts, requireProduct, requireRecipient, resolveProductRole } from "./ProductCommerce.js";
+import { requireMembership } from "./MembershipCommerce.js";
+import { ROLES } from "../Configurations/Roles.js";
+import { listOrders, listAdminOrders, eventQrImage } from "./OrderHistory.js";
+import { generateOrderEventQrs } from "./OrderEventQr.js";
 
-const finalStates = ["paid", "refunded", "reversed", "cancelled", "expired", "failed"];
+const finalStates = ["paid", "refunded", "reversed", "cancelled", "expired", "failed", "completed"];
 const creationWindow = 5 * 60 * 60 * 1000;
 
 export class OrderService {
@@ -13,6 +18,9 @@ export class OrderService {
   }
 
   assertProvider(order) {
+    if (this.paypal.config.simulatedPayments) {
+      throw new CommerceError(503, "PayPal orders cannot be processed in development mode. Restart with npm start.");
+    }
     if (order.pricing.providerKey !== this.providerKey) {
       throw new CommerceError(503, "PayPal configuration changed for this order. Restore its original configuration before reconciliation.");
     }
@@ -20,10 +28,19 @@ export class OrderService {
 
   async read(db, id, owner, lock = false) {
     if (typeof id !== "string" || !/^[a-f0-9-]{36}$/.test(id)) throw new CommerceError(400, "Invalid order ID.");
-    const [[order]] = await db.query(`SELECT * FROM commerce_orders WHERE id=?${owner == null ? "" : " AND account_id=?"}${lock ? " FOR UPDATE" : ""}`,
+    const [[order]] = await db.query(`SELECT o.*,CAST(order_subtotal*100 AS SIGNED) AS subtotal_cents,CAST(order_discount*100 AS SIGNED) AS discount_cents,
+      CAST(order_fee*100 AS SIGNED) AS fee_cents,CAST(order_total*100 AS SIGNED) AS total_cents
+      FROM commerce_orders o WHERE id=?${owner == null ? "" : " AND account_id=?"}${lock ? " FOR UPDATE" : ""}`,
       owner == null ? [id] : [id, owner]);
     if (!order) throw new CommerceError(404, "Order not found.");
-    const [items] = await db.query("SELECT * FROM commerce_order_items WHERE order_id=? ORDER BY product_id,id", [id]);
+    const fields = "id,order_id,product_role,cart_item_id,cart_item_version,product_quantity AS quantity,unit_price,product_snapshot";
+    const [items] = await db.query(`SELECT i.*,CAST(unit_price*100 AS SIGNED) AS unit_cents FROM (
+      SELECT ${fields},product_id,event_id,product_version,NULL AS membership_price_id FROM event_order_items WHERE order_id=?
+      UNION ALL
+      SELECT ${fields},NULL,NULL,NULL,membership_price_id FROM membership_order_items WHERE order_id=?
+      ) i
+      ORDER BY (product_id IS NULL OR COALESCE(NULLIF(product_snapshot->>'$.product_kind','null'),'member')='non-member'),
+        COALESCE(product_id,membership_price_id),id,cart_item_id`, [id, id]);
     return { ...order, items };
   }
 
@@ -31,14 +48,45 @@ export class OrderService {
     return this.store.transaction((db) => this.read(db, id, owner));
   }
 
-  async reserve(owner, input) {
+  list(owner, query) {
+    return listOrders(this.store, owner, query);
+  }
+
+  listAdmin(query) {
+    return listAdminOrders(this.store, query);
+  }
+
+  async eventQr(id, owner) {
+    try { return await eventQrImage(this.store, id, owner); }
+    catch (error) {
+      if (!this.paypal.config.simulatedPayments || ![409, 503].includes(error.status)) throw error;
+      const order = await this.get(id, owner);
+      if (!order.pricing?.simulatedPayment) throw error;
+      await generateOrderEventQrs(this.store, { orderId: id, owner, limit: 1 });
+      return eventQrImage(this.store, id, owner);
+    }
+  }
+
+  async generateSettledEventQr(order) {
+    if (!["paid", "completed"].includes(order.status) ||
+        !order.items.some((item) => item.membership_price_id === null)) return;
+    try {
+      const result = await generateOrderEventQrs(this.store, { orderId: order.id, owner: order.account_id, limit: 1 });
+      if (result.errors || result.unrecorded) console.error("Event QR generation after settlement needs retry:", order.id);
+    } catch (error) {
+      console.error("Event QR generation after settlement needs retry:", order.id, error.status || error.code || "internal_error");
+    }
+  }
+
+  async reserve(owner, input, verifiedRoles) {
     if (!input || typeof input.key !== "string" || !/^[A-Za-z0-9_-]{8,64}$/.test(input.key) ||
         typeof input.hash !== "string" || !/^[a-f0-9]{64}$/.test(input.hash)) throw new CommerceError(400, "A quote and checkout request key are required.");
     if (input.coupon != null && typeof input.coupon !== "string") throw new CommerceError(400, "Coupon must be a single code.");
     const code = input.coupon ? couponCode(input.coupon) : "";
     const payload = hash([input.hash, code]);
     return this.store.transaction(async (db) => {
-      const account = await this.store.account(db, owner);
+      const claims = Array.isArray(verifiedRoles) ? verifiedRoles : [];
+      const account = await this.store.buyer(db, owner, claims.includes(ROLES.MEMBER));
       await this.store.loadCart(db, account);
       const [[existing]] = await db.query("SELECT id,payload_hash FROM commerce_orders WHERE account_id=? AND idempotency_key=?", [owner, input.key]);
       if (existing) {
@@ -53,29 +101,56 @@ export class OrderService {
       }
       const quote = await this.store.priceCart(db, account, code);
       if (quote.hash !== input.hash) throw new CommerceError(409, "Prices, coupon, fee or cart changed. Review a new quote before paying.");
+      const eligibleRoles = claims.filter((role) => account.currentRoles.includes(role));
       const id = randomUUID(), amounts = quote.amounts;
-      await db.query(`INSERT INTO commerce_orders(id,account_id,cart_version,subtotal_cents,discount_cents,fee_cents,total_cents,pricing,
-        coupon_id,idempotency_key,payload_hash,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,DATE_ADD(NOW(6),INTERVAL 30 MINUTE))`,
-      [id, owner, quote.cart.version, amounts.subtotal, amounts.discount, amounts.fee, amounts.total,
-        JSON.stringify({ coupon: quote.coupon, settings: quote.settings, providerKey: this.providerKey }), quote.coupon?.id ?? null, input.key, payload]);
+      const free = amounts.total === 0;
+      if (!free && !this.paypal.config.enabled) throw new CommerceError(503, "Purchasing is not enabled. No payment has been created.");
+      const simulated = !free && this.paypal.config.simulatedPayments;
+      const payment = free ? {} : simulated ? { simulatedPayment: true } : { providerKey: this.providerKey };
+      const { fee_fixed_cents, ...settings } = quote.settings;
+      const coupon = quote.coupon?.kind === "fixed" ? { ...quote.coupon, amount: dollars(quote.coupon.amount) } : quote.coupon;
+      await db.query(`INSERT INTO commerce_orders(id,account_id,cart_version,order_subtotal,order_discount,order_fee,order_total,pricing,
+        coupon_id,idempotency_key,payload_hash,status,payment_method,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,DATE_ADD(NOW(6),INTERVAL 30 MINUTE))`,
+      [id, owner, quote.cart.version, dollars(amounts.subtotal), dollars(amounts.discount), dollars(amounts.fee), dollars(amounts.total),
+        JSON.stringify({ coupon, settings: { ...settings, fee_fixed_amount: dollars(fee_fixed_cents) }, ...payment }),
+        quote.coupon?.id ?? null, input.key, payload, free ? "completed" : "creating_payment", free ? "none" : "paypal"]);
       const quantities = new Map();
       for (const line of quote.cart.lines) {
-        const snapshot = { name: line.name, type: line.type, target: line.target, eventTitle: line.event_title,
-          eventURL: line.event_url, eventDate: line.event_date, memberName: `${line.first_name} ${line.last_name}` };
-        await db.query(`INSERT INTO commerce_order_items(order_id,product_id,event_id,member_id,cart_item_id,cart_item_version,
-          product_version,quantity,unit_cents,snapshot) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-        [id, line.product_id, line.event_id, line.member_id, line.id, line.version, line.current_version, line.quantity, line.unit_cents, JSON.stringify(snapshot)]);
-        quantities.set(line.product_id, (quantities.get(line.product_id) || 0) + line.quantity);
+        const product = productReference(line);
+        const productSnapshot = { name: line.name, type: line.type, target: line.target, product_kind: product.kind,
+          image_name: line.image_name, eventTitle: line.event_title, eventURL: line.event_url, eventDate: line.event_date,
+          memberName: product.kind !== "non-member" ? `${line.first_name} ${line.last_name}` : null,
+          ...(product.kind === "membership" ? { memberEmail: line.member_email, membershipCategory: line.membership_category } : {}) };
+        const fields = "order_id,product_role,cart_item_id,cart_item_version,product_quantity,unit_price,product_snapshot";
+        const values = [id, resolveProductRole(product.requiredRole, eligibleRoles), line.id, line.version, line.quantity,
+          dollars(line.unit_cents), JSON.stringify(productSnapshot)];
+        if (product.kind === "membership") {
+          await db.query(`INSERT INTO membership_order_items(${fields},membership_price_id) VALUES(?,?,?,?,?,?,?,?)`, [...values, product.id]);
+        } else {
+          await db.query(`INSERT INTO event_order_items(${fields},product_id,event_id,product_version) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+            [...values, product.id, line.event_id, line.current_version]);
+          quantities.set(product.key, { ...product, quantity: (quantities.get(product.key)?.quantity || 0) + line.quantity });
+        }
       }
-      for (const [product, quantity] of quantities) await db.query("INSERT INTO commerce_reservations(order_id,product_id,quantity) VALUES(?,?,?)", [id, product, quantity]);
+      for (const product of quantities.values()) await db.query(`INSERT INTO commerce_reservations(order_id,${product.column},quantity) VALUES(?,?,?)`, [id, product.id, product.quantity]);
       if (quote.coupon) await db.query("INSERT INTO commerce_coupon_redemptions(order_id,coupon_id,account_id) VALUES(?,?,?)", [id, quote.coupon.id, owner]);
+      if (free || simulated) await this.settle(db, await this.read(db, id, owner), simulated);
+      if (simulated) {
+        // The schema requires the PayPal method for positive totals. Use a distinct local reference, never a provider order.
+        await db.query("UPDATE commerce_orders SET status='paid',capture_id=? WHERE id=?", [`DEV-${id}`, id]);
+      }
       return this.read(db, id, owner);
     });
   }
 
-  async checkout(owner, input) {
+  async checkout(owner, input, verifiedRoles) {
+    const order = await this.reserve(owner, input, verifiedRoles);
+    if (order.payment_method === "none" || order.pricing.simulatedPayment) {
+      await this.generateSettledEventQr(order);
+      return order;
+    }
+    if (this.paypal.config.simulatedPayments) this.assertProvider(order);
     if (!this.paypal.config.enabled) throw new CommerceError(503, "Purchasing is not enabled. No payment has been created.");
-    const order = await this.reserve(owner, input);
     try { return await this.createPayment(order); }
     catch (error) { error.orderId = order.id; throw error; }
   }
@@ -97,39 +172,77 @@ export class OrderService {
     });
   }
 
+  async settle(db, order, activateMembers = false) {
+    await lockProducts(db, order.items);
+    const [reservations] = await db.query(`SELECT * FROM commerce_reservations WHERE order_id=? AND state='active'
+      ORDER BY product_id IS NULL,COALESCE(product_id,non_member_product_id) FOR UPDATE`, [order.id]);
+    const expected = new Map();
+    for (const item of order.items) {
+      const product = productReference(item);
+      if (product.kind !== "membership") expected.set(product.key, (expected.get(product.key) || 0) + item.quantity);
+    }
+    if (reservations.length !== expected.size || reservations.some((row) => expected.get(productReference(row).key) !== row.quantity)) {
+      throw new CommerceError(409, "Order reservations are inconsistent. Reconciliation is required.");
+    }
+    for (const reservation of reservations) {
+      const product = productReference(reservation);
+      const [result] = await db.query(`UPDATE ${product.table} SET inventory=inventory-?,version=version+1 WHERE id=? AND inventory>=?`,
+        [reservation.quantity, product.id, reservation.quantity]);
+      if (!result.affectedRows) throw new CommerceError(409, "Reserved stock is inconsistent. Reconciliation is required.");
+    }
+    await db.query("UPDATE commerce_reservations SET state='consumed' WHERE order_id=? AND state='active'", [order.id]);
+    await db.query("UPDATE commerce_coupon_redemptions SET state='consumed' WHERE order_id=? AND state='reserved'", [order.id]);
+    if (activateMembers) {
+      await db.query(`UPDATE members m
+        JOIN membership_cart_items c ON c.member_id=m.id
+        JOIN membership_order_items i ON i.cart_item_id=c.id AND i.order_id=?
+        JOIN accounts a ON a.id=? AND a.account_email=m.account_email
+        SET m.membership_status='active'
+        WHERE m.membership_status='inactive'`, [order.id, order.account_id]);
+    }
+    for (const item of order.items) {
+      const table = productReference(item).kind === "membership" ? "membership_cart_items" : "event_cart_items";
+      const [[line]] = table === "event_cart_items"
+        ? await db.query(lockEventCartRow, [item.cart_item_id])
+        : await db.query("SELECT product_quantity FROM membership_cart_items WHERE id=? FOR UPDATE", [item.cart_item_id]);
+      if (line && table === "event_cart_items" && line.item_version == null) {
+        throw new CommerceError(409, "Event cart item details are missing. Reconciliation is required.");
+      }
+      if (line?.product_quantity > item.quantity) {
+        if (table === "event_cart_items") {
+          await updateEventCartQuantity(db, line.cart_id, item.cart_item_id, line.product_quantity - item.quantity);
+        } else await db.query("UPDATE membership_cart_items SET product_quantity=product_quantity-?,item_version=item_version+1 WHERE id=?", [item.quantity, item.cart_item_id]);
+      }
+      else if (line) {
+        await db.query(`DELETE FROM ${table} WHERE id=?`, [item.cart_item_id]);
+        if (table === "event_cart_items") await removeEventLineState(db, line.cart_id, item.cart_item_id);
+      }
+    }
+    await db.query("UPDATE commerce_carts SET version=version+1 WHERE account_id=?", [order.account_id]);
+  }
+
   async applyPayment(order, provider) {
     this.assertProvider(order);
     const capture = verifyPayment(provider, order, this.paypal.config.merchantId);
-    return this.store.transaction(async (db) => {
+    const paid = await this.store.transaction(async (db) => {
+      await db.query("SELECT id FROM commerce_carts WHERE account_id=? FOR UPDATE", [order.account_id]);
       const current = await this.read(db, order.id, null, true);
       if (current.capture_id) {
         if (current.capture_id !== capture.id) throw new CommerceError(502, "Unexpected additional capture; reconciliation is required.");
         return current;
       }
       if (["cancelled", "expired", "failed"].includes(current.status)) throw new CommerceError(409, "Payment arrived after release. Operator reconciliation is required.");
-      const [reservations] = await db.query("SELECT * FROM commerce_reservations WHERE order_id=? AND state='active' ORDER BY product_id FOR UPDATE", [order.id]);
-      if (!reservations.length) throw new CommerceError(409, "Payment has no active reservation. Reconciliation is required.");
-      for (const reservation of reservations) {
-        const [result] = await db.query("UPDATE member_products SET inventory=inventory-?,version=version+1 WHERE id=? AND inventory>=?",
-          [reservation.quantity, reservation.product_id, reservation.quantity]);
-        if (!result.affectedRows) throw new CommerceError(409, "Reserved stock is inconsistent. Reconciliation is required.");
-      }
-      await db.query("UPDATE commerce_reservations SET state='consumed' WHERE order_id=? AND state='active'", [order.id]);
-      await db.query("UPDATE commerce_coupon_redemptions SET state='consumed' WHERE order_id=? AND state='reserved'", [order.id]);
+      await this.settle(db, current);
       await db.query("UPDATE commerce_orders SET status='paid',capture_id=?,approval_url=NULL WHERE id=?", [capture.id, order.id]);
-      for (const item of current.items) {
-        const [[line]] = await db.query("SELECT quantity FROM commerce_cart_items WHERE id=? FOR UPDATE", [item.cart_item_id]);
-        if (line?.quantity > item.quantity) await db.query("UPDATE commerce_cart_items SET quantity=quantity-?,version=version+1 WHERE id=?", [item.quantity, item.cart_item_id]);
-        else if (line) await db.query("DELETE FROM commerce_cart_items WHERE id=?", [item.cart_item_id]);
-      }
-      await db.query("UPDATE commerce_carts SET version=version+1 WHERE account_id=?", [current.account_id]);
       return this.read(db, order.id);
     });
+    await this.generateSettledEventQr(paid);
+    return paid;
   }
 
-  async capture(id, owner) {
+  async capture(id, owner, memberClaim = true) {
     let order = await this.get(id, owner);
-    if (order.capture_id) return order;
+    if (order.capture_id || order.status === "completed") return order;
     if (["cancelled", "expired", "failed"].includes(order.status)) throw new CommerceError(409, "This checkout is no longer payable.");
     this.assertProvider(order);
     if (order.status === "creating_payment") order = await this.createPayment(order);
@@ -145,20 +258,42 @@ export class OrderService {
     }
     if (provider.status !== "APPROVED") return order;
     const begin = await this.store.transaction(async (db) => {
+      const account = await this.store.buyer(db, order.account_id, memberClaim);
+      await db.query("SELECT id FROM commerce_carts WHERE account_id=? FOR UPDATE", [order.account_id]);
       const current = await this.read(db, id, owner, true);
       if (current.capture_id) return false;
-      if (current.status === "capture_in_progress" && Date.now() - utcDate(current.created_at).getTime() < creationWindow) return true;
+      if (current.status === "collection_pending" && Date.now() - utcDate(current.created_at).getTime() < creationWindow) return true;
       if (current.status !== "awaiting_approval") return false;
       if (utcDate(current.expires_at).getTime() <= Date.now()) throw new CommerceError(409, "Checkout expired. Cancel it and review a new quote.");
-      const account = await this.store.account(db, current.account_id);
-      for (const item of current.items) {
-        const [[eligible]] = await db.query(`SELECT p.id FROM member_products p JOIN events e ON e.url=p.event_url
-          JOIN members m ON m.id=? WHERE p.id=? AND e.id=? AND p.active=TRUE AND e.published=TRUE
-          AND m.account_email=? AND m.membership_category=p.target FOR SHARE`,
-        [item.member_id, item.product_id, item.event_id, account.account_email]);
-        if (!eligible) throw new CommerceError(409, "Event or member eligibility changed. Cancel this checkout and review your cart.");
+      await lockProducts(db, current.items);
+      const [cartRecipients] = await db.query(`SELECT c.id,c.member_id,c.item_version FROM (${eventCartRows}) c WHERE c.account_id=?
+        UNION ALL SELECT c.id,m.id,c.item_version FROM membership_cart_items c
+        LEFT JOIN members m ON m.registration_cart_item_id=c.id WHERE c.account_id=?`, [current.account_id, current.account_id]);
+      if (cartRecipients.some((line) => line.item_version == null)) {
+        throw new CommerceError(409, "Event cart item details are missing. Reconciliation is required.");
       }
-      await db.query("UPDATE commerce_orders SET status='capture_in_progress' WHERE id=?", [id]);
+      const recipients = new Map(cartRecipients.map((line) => [line.id, line.member_id]));
+      for (const item of current.items) {
+        const identity = productReference(item);
+        const recipient = recipients.get(item.cart_item_id);
+        if (identity.kind !== "non-member" && recipient == null) {
+          throw new CommerceError(409, "The original cart recipient is unavailable. Cancel this checkout and review your cart.");
+        }
+        if (identity.kind === "membership") {
+          await requireMembership(db, account, { member_id: recipient, membership_price_id: item.membership_price_id });
+          continue;
+        }
+        if (identity.kind === "member" && !account.canPurchaseMemberProducts) throw new CommerceError(403, "Member access is required.");
+        try {
+          const product = await requireProduct(db, identity);
+          if (product.event_id !== item.event_id) throw new CommerceError(409, "Product event changed.");
+          if (identity.kind === "member") await requireRecipient(db, account, recipient, product.target);
+        } catch (error) {
+          if ([403,404,409].includes(error.status)) throw new CommerceError(409, "Event or member eligibility changed. Cancel this checkout and review your cart.");
+          throw error;
+        }
+      }
+      await db.query("UPDATE commerce_orders SET status='collection_pending' WHERE id=?", [id]);
       return true;
     });
     // Recovery retries only the same persisted provider request key inside the conservative window.
@@ -166,7 +301,7 @@ export class OrderService {
     const result = await this.paypal.capture(order);
     const completed = result.purchase_units?.[0]?.payments?.captures?.[0];
     if (result.status === "COMPLETED" && completed?.status === "COMPLETED") return this.applyPayment(order, result);
-    await this.store.transaction((db) => db.query("UPDATE commerce_orders SET status='payment_pending' WHERE id=? AND status='capture_in_progress'", [id]));
+    await this.store.transaction((db) => db.query("UPDATE commerce_orders SET status='payment_pending' WHERE id=? AND status='collection_pending'", [id]));
     return this.get(id, owner);
   }
 
@@ -185,6 +320,7 @@ export class OrderService {
       throw new CommerceError(409, "Payment is pending or uncertain; reservations have been retained.");
     }
     return this.store.transaction(async (db) => {
+      await db.query("SELECT id FROM commerce_carts WHERE account_id=? FOR UPDATE", [order.account_id]);
       const current = await this.read(db, id, owner, true);
       if (finalStates.includes(current.status)) return current;
       if (!denied && !["creating_payment", "awaiting_approval"].includes(current.status)) throw new CommerceError(409, "Capture may be in progress; cancellation cannot release stock.");
@@ -197,6 +333,7 @@ export class OrderService {
   }
 
   async webhook(event, headers) {
+    if (this.paypal.config.simulatedPayments) throw new CommerceError(403, "PayPal webhooks are disabled in development mode.");
     if (!event || typeof event.id !== "string" || event.id.length > 128 || typeof event.event_type !== "string" ||
         event.event_type.length > 100) throw new CommerceError(400, "Invalid payment event.");
     await this.paypal.verifyWebhook(event, headers);

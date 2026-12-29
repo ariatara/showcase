@@ -14,6 +14,7 @@ async function referencePopup(page) {
   await page.goto("/createAccount");
   await page.getByLabel("Password", { exact: true }).fill("Example#42");
   await page.getByLabel("Re-enter Password", { exact: true }).fill("Different#42");
+  await page.getByRole("checkbox", { name: "I have read the Uttoron Account Agreement" }).check();
   await page.getByRole("button", { name: "Create Account", exact: true }).click();
   const dialog = page.getByRole("alertdialog", { name: "Create Account", exact: true });
   await expect(dialog).toBeVisible();

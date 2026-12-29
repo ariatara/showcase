@@ -145,10 +145,12 @@ export const productTypesAdminAccess = (request, response) => {
 };
 
 export const allAccountsAdminAccess = (request, response) => {
-  const SQLQuery = "SELECT * FROM accounts";
+  const SQLQuery = `SELECT a.*,
+    COALESCE((SELECT GROUP_CONCAT(r.account_role ORDER BY r.account_role SEPARATOR ',')
+      FROM account_roles r WHERE r.account_email=a.account_email),'') AS assigned_roles
+    FROM accounts a`;
   DatastoreConnection.query(
     SQLQuery,
-    [request.body.category],
     (error, result) => {
       if (error)
         return response.json({
@@ -249,25 +251,34 @@ export const deleteAccountRoleAdminAccess = (request, response) => {
   });
 };
 
+const memberProfileColumns = "m.id,m.account_email,m.first_name,m.last_name,m.age_group,m.member_email,m.membership_category,m.membership_date,m.membership_status";
+
 export const allMembersAdminAccess = (request, response) => {
-  const SQLQuery = "SELECT * FROM members";
-  DatastoreConnection.query(
-    SQLQuery,
-    [request.body.category],
-    (error, result) => {
-      if (error)
-        return response.json({
-          Status: false,
-          Error: "Get members failed.",
-        });
-      return response.json({ Status: true, Result: result });
-    }
-  );
+  const SQLQuery = `SELECT ${memberProfileColumns},
+    (SELECT CAST(ROUND(i.unit_price * 100) AS SIGNED)
+      FROM membership_order_items i
+      JOIN commerce_orders o ON o.id=i.order_id
+      JOIN accounts a ON a.id=o.account_id AND a.account_email=m.account_email
+      WHERE JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot,'$.memberEmail'))=m.member_email
+        AND JSON_UNQUOTE(JSON_EXTRACT(i.product_snapshot,'$.membershipCategory'))=m.membership_category
+        AND o.created_at>=m.membership_date
+        AND ((o.status='paid' AND o.payment_method='paypal' AND NULLIF(TRIM(o.capture_id),'') IS NOT NULL)
+          OR (o.status='completed' AND o.payment_method='none'))
+      ORDER BY o.created_at DESC,o.id DESC LIMIT 1) AS membership_price_paid_cents
+    FROM members m`;
+  DatastoreConnection.query(SQLQuery, (error, result) => {
+    if (error)
+      return response.json({
+        Status: false,
+        Error: "Get members failed.",
+      });
+    return response.json({ Status: true, Result: result });
+  });
 };
 
 export const memberAdminAccess = (request, response) => {
   const id = request.params.id;
-  const SQLQuery = "SELECT * FROM members WHERE id = ?";
+  const SQLQuery = `SELECT ${memberProfileColumns} FROM members m WHERE m.id = ?`;
   DatastoreConnection.query(SQLQuery, [id], (error, result) => {
     if (error)
       return response.json({
@@ -279,9 +290,22 @@ export const memberAdminAccess = (request, response) => {
 };
 
 export const editMemberAdminAccess = (request, response) => {
+  DatastoreConnection.query("SELECT membership_status FROM members WHERE id=?", [request.params.id], (error, rows) => {
+    if (error) {
+      console.error("Member edit check failed:", error.code);
+      return response.status(500).json({ Status: false, Error: "Unable to check member status." });
+    }
+    if (!rows.length) return response.status(404).json({ Status: false, Error: "Member not found." });
+    if (rows[0].membership_status !== "active") return response.status(409).json({ Status: false,
+      Error: "Inactive member details cannot be edited. Remove an unpaid membership and register again; pending or paid registrations cannot be changed." });
+    return updateActiveMember(request, response);
+  });
+};
+
+const updateActiveMember = (request, response) => {
   const id = request.params.id;
   const SQLQuery =
-    "UPDATE members set account_email = ?, first_name = ?, last_name = ?, age_group = ?, member_email = ?, member_category = ? WHERE id = ?";
+    "UPDATE members set account_email = ?, first_name = ?, last_name = ?, age_group = ?, member_email = ?, member_category = ? WHERE id = ? AND membership_status='active'";
 
   const memberDetails = [
     request.body.account_email,
@@ -554,7 +578,8 @@ export const updateMemberProductsByEventAdminAccess = async (request, response) 
     if (!/^[1-9]\d*$/.test(expectedVersion || "")) {
       return response.status(400).json({ Status: false, Error: "Product collection version is required. Reopen the event." });
     }
-    const saved = await replaceMemberProducts(connection, request.params.event_url, request.body, expectedVersion);
+    const saved = await replaceMemberProducts(connection, request.params.event_url, request.body, expectedVersion,
+      { allowPartial: request.get("X-Product-Save-Mode") === "draft" });
     return response.json({ Status: true, ProductsUpdated: saved.products.length, Result: saved });
   } catch (error) {
     console.error("Update member products failed:", error.code || error.message);

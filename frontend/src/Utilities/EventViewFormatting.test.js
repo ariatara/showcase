@@ -6,7 +6,8 @@ import { eventDate, eventTime, safeMapLink } from "./EventViewFormatting.js";
 test("event dates remain stable across time zones and invalid values stay empty", () => {
   for (const timezone of ["Pacific/Honolulu", "Pacific/Kiritimati"]) {
     process.env.TZ = timezone;
-    assert.match(eventDate("2026-04-01"), /April 1, 2026/);
+    assert.equal(eventDate("2026-04-01"), "April 1, 2026");
+    assert.equal(eventDate("2026-01-16", { weekday: "long" }), "Friday, January 16, 2026");
   }
   assert.equal(eventDate("2026-02-30"), "");
   assert.equal(eventDate(null), "");

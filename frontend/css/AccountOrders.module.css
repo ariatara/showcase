@@ -1,0 +1,43 @@
+.page {
+  flex: 1;
+  min-width: 0;
+  padding: 16px 24px 24px;
+  background: #212529 url("/Images/Kolkata-Second-Hooghly-Bridge.jpg") center / cover no-repeat;
+}
+
+.panel {
+  padding: 24px 24px 48px;
+  background-color: rgba(0, 0, 0, 0.75);
+  cursor: auto;
+}
+
+.panelHeader {
+  position: relative;
+}
+
+.refresh {
+  position: absolute;
+  top: 0;
+  right: 0;
+}
+
+.qrThumbnail {
+  display: inline-flex;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  vertical-align: middle;
+}
+
+.qrThumbnail:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+
+.qrThumbnail img {
+  display: block;
+}
+
+.panel table {
+  --bs-table-color: rgba(var(--bs-orangered-rgb), var(--bs-text-opacity, 1));
+}

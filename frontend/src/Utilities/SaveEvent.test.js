@@ -6,6 +6,36 @@ const details = { pageTitle: "Fair" };
 const products = [{ productName: "Ticket", productType: "Adult", productTarget: "Member",
   productPrice: 10, productInventory: 2, eventDate: "2026-04-01" }];
 
+test("partial Save sends every sparse row and uploaded filename using draft mode", async () => {
+  const rows = [{ productName: "Draft", productImage: "productImage_123_ticket.png" }, {}];
+  const calls = [];
+  const result = await saveEvent({ id: 3, details, products: rows, nonMemberProducts: rows, allowPartialProducts: true }, {
+    async put(url, body, options) {
+      calls.push({ url, body, options });
+      return { data: { Status: true, Result: url.includes("/events/") ? { id: 3, url: "fair" } : { products: body, version: 2 } } };
+    },
+  });
+  assert.equal(calls.length, 3);
+  for (const call of calls.slice(1)) {
+    assert.equal(call.options.headers["X-Product-Save-Mode"], "draft");
+    assert.equal(call.body.length, 2);
+    assert.equal(call.body[0].productImage, "productImage_123_ticket.png");
+  }
+  assert.equal(result.warning, "");
+});
+
+test("partial Save never serializes pending files or treats an unloaded list as empty", async () => {
+  for (const rows of [null, [{ productName: "Draft", productImage: { 0: { name: "pending.png" }, length: 1 } }]]) {
+    const calls = [];
+    const result = await saveEvent({ id: 3, details, products: rows, allowPartialProducts: true }, { async put(url) {
+      calls.push(url);
+      return { data: { Status: true, Result: { id: 3, url: "fair" } } };
+    } });
+    assert.equal(calls.length, 1);
+    assert.match(result.warning, /not saved/);
+  }
+});
+
 test("Save persists both audiences independently without requiring a non-member target", async () => {
   const nonMemberProducts = products.map(({ productTarget, ...product }) => { assert.ok(productTarget); return product; });
   const calls = [];
@@ -24,6 +54,43 @@ test("Save persists both audiences independently without requiring a non-member 
   assert.equal(result.productReceipt.version, 5);
   assert.equal(result.nonMemberProductReceipt.version, 9);
   assert.equal(result.warning, "");
+});
+
+test("partial Save identifies the row and field that blocks products instead of a generic warning", async () => {
+  for (const [patch, expected] of [
+    [{ productPrice: "-0.01" }, /Product 2: Product Price.*zero or more/i],
+    [{ productInventory: "1.5" }, /Product 2: Product Inventory.*whole number/i],
+    [{ eventDate: "2026-02-30" }, /Product 2: Event Date.*valid/i],
+    [{ productImage: { 0: { name: "pending.png" }, length: 1 } }, /Product 2: Product Image.*upload/i],
+  ]) {
+    const calls = [];
+    const result = await saveEvent({ id: 3, details, products: [products[0], { ...products[0], ...patch }], allowPartialProducts: true }, {
+      async put(url) {
+        calls.push(url);
+        return { data: { Status: true, Result: { id: 3, url: "fair" } } };
+      },
+    });
+
+    assert.equal(calls.length, 1);
+    assert.match(result.warning, expected);
+  }
+});
+
+test("Save accepts free member and non-member products without treating zero as a missing price", async () => {
+  for (const allowPartialProducts of [false, true]) {
+    const calls = [];
+    const free = { ...products[0], productPrice: "0" };
+    const result = await saveEvent({ id: 3, details, products: [free], nonMemberProducts: [free], allowPartialProducts }, {
+      async put(url, body) {
+        calls.push({ url, body });
+        return { data: { Status: true, Result: url.includes("/events/") ? { id: 3, url: "fair" } : { products: body, version: 2 } } };
+      },
+    });
+    assert.equal(result.warning, "");
+    assert.equal(calls.length, 3);
+    assert.equal(calls[1].body[0].productPrice, "0");
+    assert.equal(calls[2].body[0].productPrice, "0");
+  }
 });
 
 test("a failed non-member save returns the member receipt and a retryable warning", async () => {

@@ -5,6 +5,7 @@ import { Link } from "react-router-dom";
 import { ServerLocation } from "../../Utilities/Locations";
 import Moment from "moment";
 import { usePopup } from "../../Utilities/usePopup";
+import styles from "../../../css/Events.module.css";
 
 const Events = () => {
   const { showAlert, showConfirm } = usePopup("Events");
@@ -95,8 +96,8 @@ const handleDelete = async (id) => {
       <Link to="/adminDashboard/addEvent" className="btn btn-primary">
         <ActionLabel action="add">Create Event</ActionLabel>
       </Link>
-      <div className="mt-3">
-        <table className="table">
+      <div className={`mt-3 ${styles.tableContainer}`} role="region" aria-label="Event list table" tabIndex={0}>
+        <table className={`table ${styles.table}`}>
           <thead>
             <tr>
               <th>Event</th>
@@ -120,12 +121,14 @@ const handleDelete = async (id) => {
                 <td>{x.end_time}</td>
                 <td>{x.published ? "Published" : "Draft"}</td>
                 <td>
-                  {Boolean(x.published) && <Link
+                  {x.published ? <Link
                     to={"/events/" + encodeURIComponent(x.url)}
                     className="btn btn-custom btn-sm me-2"
                   >
                     <ActionLabel action="view">View</ActionLabel>
-                  </Link>}
+                  </Link> : <button type="button" className="btn btn-custom btn-sm me-2" disabled>
+                    <ActionLabel action="view">View</ActionLabel>
+                  </button>}
                   <Link
                     to={"/adminDashboard/editEvent/" + encodeURIComponent(x.url)}
                     className="btn btn-success btn-sm me-2"
